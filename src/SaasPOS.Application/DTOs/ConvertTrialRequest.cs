@@ -5,5 +5,7 @@ namespace SaasPOS.Application.DTOs;
 /// </summary>
 public record ConvertTrialRequest(
     /// <summary>ID del plan destino al que se desea convertir.</summary>
-    int PlanId
+    int PlanId,
+    /// <summary>Pago de la licencia inicial a registrar junto con la conversión (opcional).</summary>
+    LicenciaPagoRequest? Licencia = null
 );

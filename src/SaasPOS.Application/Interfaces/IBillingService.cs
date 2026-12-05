@@ -29,4 +29,23 @@ public interface IBillingService
     /// Fórmula: (mensualidad / díasTotalesMes) × díasRestantes, redondeada a 2 decimales.
     /// </summary>
     decimal CalcularCuotaProporcional(decimal mensualidad, DateTime fechaContratacion);
+
+    /// <summary>
+    /// Registra el pago de la licencia inicial: monto = Plan.Precio del plan vigente del comercio.
+    /// Lanza InvalidOperationException("LICENCIA_YA_PAGADA") si ya existe un pago de tipo Licencia.
+    /// No abre transacción propia: el alta y la conversión la usan dentro de la suya.
+    /// </summary>
+    Task<PagoComercio> RegistrarLicenciaAsync(int comercioId, string metodoPago, string? referencia, int registradoPor);
+
+    /// <summary>
+    /// Cambia el plan del comercio y de su suscripción más reciente (también en Trial/Trial_Expirado),
+    /// sin cobro y sin modificar MontoCuota. No hace nada si el plan es el mismo.
+    /// </summary>
+    Task CambiarPlanAsync(int comercioId, int planId);
+
+    /// <summary>
+    /// Devuelve el resumen de cobro del comercio: plan, licencia, motivo de suspensión, cuota y próximo corte.
+    /// Devuelve null si el comercio no existe.
+    /// </summary>
+    Task<ResumenCobroDto?> ObtenerResumenCobroAsync(int comercioId);
 }
