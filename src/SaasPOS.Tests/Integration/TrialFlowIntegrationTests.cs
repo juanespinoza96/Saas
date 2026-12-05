@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Moq;
 using SaasPOS.Application.DTOs;
+using SaasPOS.Application.Helpers;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Services;
@@ -16,7 +17,7 @@ namespace SaasPOS.Tests.Integration;
 /// Tests de integración para el flujo completo de trial:
 /// Creación → extensión → expiración → suspensión → conversión → reactivación.
 /// Verifica atomicidad, bloqueo de middleware y performance.
-/// Validates: Requirements 1.8, 4.2, 8.2
+/// Valida: requisitos 1.8, 4.2, 8.2
 /// </summary>
 [Collection("Postgres")]
 public class TrialFlowIntegrationTests : IntegrationTestBase
@@ -54,14 +55,15 @@ public class TrialFlowIntegrationTests : IntegrationTestBase
         var planBasico = new Plan
         {
             Nombre = "Básico",
-            Precio = 350m,
+            Precio = 350m,          // licencia (pago único)
+            CuotaMensual = 50m,     // mensualidad usada por la conversión
             LimiteUsuarios = 5,
             LimiteAtributos = 3
         };
         seedCtx.Planes.Add(planBasico);
         await seedCtx.SaveChangesAsync();
 
-        // Seed SuperAdmin user (requerido por FK en LogsAuditoria.UsuarioId)
+        // Seed del usuario SuperAdmin (requerido por la FK en LogsAuditoria.UsuarioId)
         await SeedSuperAdminUser(seedCtx, planBasico.Id);
 
         // Autenticar como SuperAdmin
@@ -135,6 +137,8 @@ public class TrialFlowIntegrationTests : IntegrationTestBase
             .IgnoreQueryFilters()
             .FirstAsync(c => c.Id == trialResult.ComercioId);
         Assert.Equal("Suspendido", comercioSuspendido.Estado);
+        // La expiración del trial guarda su motivo de suspensión
+        Assert.Equal(SaasPOS.Domain.MotivosSuspension.TrialExpirado, comercioSuspendido.MotivoSuspension);
 
         // ── Act 4: Convertir trial expirado a suscripción paga ──
         var convertRequest = new { planId = planBasico.Id };
@@ -146,8 +150,14 @@ public class TrialFlowIntegrationTests : IntegrationTestBase
         var conversionResult = await convertResponse.Content.ReadFromJsonAsync<ConversionResultDto>(JsonOptions);
         Assert.NotNull(conversionResult);
         Assert.Equal("Básico", conversionResult.NombrePlan);
-        Assert.Equal(350m, conversionResult.MontoCuota);
-        Assert.Equal(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30), conversionResult.FechaProximoCorte);
+
+        // La conversión parte de hoy (el trial ya expiró): cuota proporcional
+        // sobre CuotaMensual y corte el próximo día 3 (no hoy + 30)
+        var hoy = DateOnly.FromDateTime(DateTime.UtcNow);
+        var ciclo = CicloCobro.Calcular(planBasico.CuotaMensual, hoy);
+        Assert.Equal(ciclo.Cuota, conversionResult.MontoCuota);
+        Assert.Equal(ciclo.ProximoCorte, conversionResult.FechaProximoCorte);
+        Assert.Equal(CicloCobro.DiaCorte, conversionResult.FechaProximoCorte.Day);
 
         // Verificar reactivación en BD
         await using var verifyCtx4 = CreateDbContext();
@@ -155,11 +165,19 @@ public class TrialFlowIntegrationTests : IntegrationTestBase
             .IgnoreQueryFilters()
             .FirstAsync(s => s.Id == trialResult.SuscripcionId);
         Assert.Equal("Activa", suscripcionConvertida.Estado);
+        Assert.Equal(ciclo.Cuota, suscripcionConvertida.MontoCuota);
+        Assert.Equal(ciclo.EsProporcional, suscripcionConvertida.EsProporcional);
+        Assert.Equal(ciclo.ProximoCorte, suscripcionConvertida.FechaProximoCorte);
+        Assert.Equal(planBasico.Id, suscripcionConvertida.PlanId);
 
         var comercioReactivado = await verifyCtx4.Comercios
             .IgnoreQueryFilters()
             .FirstAsync(c => c.Id == trialResult.ComercioId);
         Assert.Equal("Activo", comercioReactivado.Estado);
+        // La reactivación limpia el motivo de suspensión
+        Assert.Null(comercioReactivado.MotivoSuspension);
+        // El plan del comercio queda sincronizado con el de la conversión
+        Assert.Equal(planBasico.Id, comercioReactivado.PlanId);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

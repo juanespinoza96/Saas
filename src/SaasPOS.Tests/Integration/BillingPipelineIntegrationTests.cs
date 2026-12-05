@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Moq;
 using SaasPOS.Application.DTOs;
@@ -46,7 +46,7 @@ public class BillingPipelineIntegrationTests : IntegrationTestBase
         Assert.True(suscripcion.EsProporcional);
 
         // Proportional cuota: (30 / 30) * 18 days remaining until July 3 = 18.00
-        // (precioPlan / diasTotalesMes) * diasRestantes = (30 / 30) * 18 = 18.00
+        // (mensualidad / diasTotalesMes) * diasRestantes = (30 / 30) * 18 = 18.00
         var expectedCuota = Math.Round((plan.CuotaMensual / 30m) * 18m, 2);
         Assert.Equal(expectedCuota, suscripcion.MontoCuota);
 
@@ -204,6 +204,8 @@ public class BillingPipelineIntegrationTests : IntegrationTestBase
             .IgnoreQueryFilters()
             .FirstAsync(c => c.Id == comercio.Id);
         Assert.False(updatedComercio.Activo);
+        // La suspensión por mora guarda su motivo (solo Mora se revierte con un pago)
+        Assert.Equal(SaasPOS.Domain.MotivosSuspension.Mora, updatedComercio.MotivoSuspension);
 
         // Subscription state = "Suspendido"
         var updatedSub = await verifyContext.Suscripciones
@@ -277,6 +279,12 @@ public class BillingPipelineIntegrationTests : IntegrationTestBase
             .FirstOrDefaultAsync(p => p.ComercioId == comercio.Id);
         Assert.NotNull(pagoRecord);
         Assert.Equal(30m, pagoRecord.MontoPagado);
+        Assert.Equal(SaasPOS.Domain.TiposPago.Mensualidad, pagoRecord.Tipo);
+
+        // El pago deja la cuota completa del plan y limpia el motivo de mora
+        Assert.Equal(plan.CuotaMensual, updatedSub.MontoCuota);
+        Assert.False(updatedSub.EsProporcional);
+        Assert.Null(updatedComercio.MotivoSuspension);
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────
@@ -303,7 +311,7 @@ public class BillingPipelineIntegrationTests : IntegrationTestBase
         var plan = new Plan
         {
             Nombre = "Plan Empresarial",
-            Precio = 30m,
+            Precio = 350m, // licencia (pago único), distinta de la mensualidad
             CuotaMensual = 30m,
             LimiteUsuarios = 20,
             LimiteAtributos = 10

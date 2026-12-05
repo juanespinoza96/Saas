@@ -1,7 +1,8 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Moq;
 using SaasPOS.Application.DTOs;
+using SaasPOS.Application.Helpers;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
@@ -49,7 +50,7 @@ public class PaymentReactivationTests : IntegrationTestBase
 
         var billingService = CreateBillingService(context);
         var pago = new PagoDto(
-            MontoPagado: 350m,
+            MontoPagado: 50m,
             MetodoPago: "Transferencia",
             Referencia: "REF-REACTIVACION-001",
             RegistradoPor: gerente.Id);
@@ -67,6 +68,8 @@ public class PaymentReactivationTests : IntegrationTestBase
             .FirstAsync(c => c.Id == comercio.Id);
         Assert.Equal("Activo", updatedComercio.Estado);
         Assert.True(updatedComercio.Activo);
+        // La reactivación por pago limpia el motivo de suspensión (era Mora)
+        Assert.Null(updatedComercio.MotivoSuspension);
     }
 
     [DockerAvailableFact]
@@ -92,7 +95,7 @@ public class PaymentReactivationTests : IntegrationTestBase
 
         var billingService = CreateBillingService(context);
         var pago = new PagoDto(
-            MontoPagado: 350m,
+            MontoPagado: 50m,
             MetodoPago: "Efectivo",
             Referencia: null,
             RegistradoPor: gerente.Id);
@@ -107,6 +110,9 @@ public class PaymentReactivationTests : IntegrationTestBase
             .FirstAsync(s => s.Id == suscripcion.Id);
         Assert.Equal("Activa", updatedSub.Estado);
         Assert.NotNull(updatedSub.FechaUltimoPago);
+        // El pago restaura la cuota completa del plan (la sembrada, 350, era un valor anterior)
+        Assert.Equal(50m, updatedSub.MontoCuota);
+        Assert.False(updatedSub.EsProporcional);
     }
 
     [DockerAvailableFact]
@@ -132,7 +138,7 @@ public class PaymentReactivationTests : IntegrationTestBase
 
         var billingService = CreateBillingService(context);
         var pago = new PagoDto(
-            MontoPagado: 350m,
+            MontoPagado: 50m,
             MetodoPago: "Tarjeta",
             Referencia: "TXN-12345",
             RegistradoPor: gerente.Id);
@@ -140,7 +146,7 @@ public class PaymentReactivationTests : IntegrationTestBase
         // Act
         await billingService.RegistrarPagoAsync(comercio.Id, pago);
 
-        // Assert: FechaProximoCorte recalculated to next month's day 3
+        // Assert: el corte es el primer día 3 posterior a hoy (el corte viejo, 2024, ya pasó)
         await using var verifyContext = CreateDbContext();
         var updatedSub = await verifyContext.Suscripciones
             .IgnoreQueryFilters()
@@ -152,6 +158,7 @@ public class PaymentReactivationTests : IntegrationTestBase
             expectedCorte = new DateOnly(today.Year, today.Month, 3);
         else
             expectedCorte = new DateOnly(today.AddMonths(1).Year, today.AddMonths(1).Month, 3);
+        Assert.Equal(CicloCobro.DiaCorte, updatedSub.FechaProximoCorte.Day);
 
         Assert.Equal(expectedCorte, updatedSub.FechaProximoCorte);
     }
@@ -179,7 +186,7 @@ public class PaymentReactivationTests : IntegrationTestBase
 
         var billingService = CreateBillingService(context);
         var pago = new PagoDto(
-            MontoPagado: 350m,
+            MontoPagado: 50m,
             MetodoPago: "Transferencia",
             Referencia: "REF-PAGO-RECORD",
             RegistradoPor: gerente.Id);
@@ -193,7 +200,8 @@ public class PaymentReactivationTests : IntegrationTestBase
             .IgnoreQueryFilters()
             .FirstOrDefaultAsync(p => p.ComercioId == comercio.Id);
         Assert.NotNull(pagoRecord);
-        Assert.Equal(350m, pagoRecord.MontoPagado);
+        Assert.Equal(50m, pagoRecord.MontoPagado);
+        Assert.Equal(SaasPOS.Domain.TiposPago.Mensualidad, pagoRecord.Tipo);
         Assert.Equal("Transferencia", pagoRecord.MetodoPago);
         Assert.Equal("REF-PAGO-RECORD", pagoRecord.Referencia);
         Assert.Equal(gerente.Id, pagoRecord.RegistradoPor);
@@ -224,7 +232,7 @@ public class PaymentReactivationTests : IntegrationTestBase
         {
             Nombre = "Plan Reactivation Test",
             Precio = 350m,
-            CuotaMensual = 350m,
+            CuotaMensual = 50m, // mensualidad distinta de la licencia (Precio)
             LimiteUsuarios = 10,
             LimiteAtributos = 5
         };

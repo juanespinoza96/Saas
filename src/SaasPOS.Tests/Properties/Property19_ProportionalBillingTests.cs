@@ -1,4 +1,4 @@
-using FsCheck;
+﻿using FsCheck;
 using FsCheck.Xunit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -14,10 +14,10 @@ namespace SaasPOS.Tests.Properties;
 /// **Validates: Requirements 19.2**
 ///
 /// Property 19: Proportional billing formula correctness.
-/// For any valid plan price > 0 and any contract date:
-/// 1. When contracted on day 3 → cuota == precioPlan (full charge)
-/// 2. When contracted on any other day → cuota == Math.Round((precioPlan / daysInMonth) * daysUntilNextDay3, 2)
-/// 3. Cuota is always > 0 and &lt;= precioPlan
+/// For any valid monthly fee (CuotaMensual) > 0 and any contract date:
+/// 1. When contracted on day 3 → cuota == mensualidad (full charge)
+/// 2. When contracted on any other day → cuota == Math.Round((mensualidad / daysInMonth) * daysUntilNextDay3, 2)
+/// 3. Cuota is always > 0 and &lt;= mensualidad
 /// </summary>
 public class Property19_ProportionalBillingTests
 {
@@ -50,9 +50,9 @@ public class Property19_ProportionalBillingTests
     }
 
     /// <summary>
-    /// Generates a positive decimal plan price in a reasonable range (0.01 to 9999.99).
+    /// Generates a positive decimal monthly fee in a reasonable range (0.01 to 9999.99).
     /// </summary>
-    private static Gen<decimal> GenPositivePrice() =>
+    private static Gen<decimal> GenPositiveFee() =>
         Gen.Choose(1, 999999)
            .Select(i => (decimal)i / 100m);
 
@@ -80,40 +80,40 @@ public class Property19_ProportionalBillingTests
     }
 
     /// <summary>
-    /// For any precioPlan > 0 and any year/month, contracting on day 3 always returns full price.
+    /// For any mensualidad > 0 and any year/month, contracting on day 3 always returns full price.
     /// **Validates: Requirements 19.2**
     /// </summary>
     [Property(MaxTest = 100)]
     public Property Day3_AlwaysReturnsFullPrice()
     {
         var gen =
-            from precio in GenPositivePrice()
+            from precio in GenPositiveFee()
             from year in GenYear()
             from month in GenMonth()
             select (precio, year, month);
 
         return Prop.ForAll(gen.ToArbitrary(), tuple =>
         {
-            var (precioPlan, year, month) = tuple;
+            var (mensualidad, year, month) = tuple;
             var fecha = new DateTime(year, month, 3);
 
-            var result = _service.CalcularCuotaProporcional(precioPlan, fecha);
+            var result = _service.CalcularCuotaProporcional(mensualidad, fecha);
 
-            return (result == precioPlan)
-                .Label($"Expected full price {precioPlan} on day 3, got {result} (date={fecha:yyyy-MM-dd})");
+            return (result == mensualidad)
+                .Label($"Expected full price {mensualidad} on day 3, got {result} (date={fecha:yyyy-MM-dd})");
         });
     }
 
     /// <summary>
     /// For any date NOT on day 3, the result equals the manual formula:
-    /// Math.Round((precioPlan / daysInMonth) * daysUntilNextDay3, 2)
+    /// Math.Round((mensualidad / daysInMonth) * daysUntilNextDay3, 2)
     /// **Validates: Requirements 19.2**
     /// </summary>
     [Property(MaxTest = 100)]
     public Property NonDay3_CalculatesCorrectProportional()
     {
         var gen =
-            from precio in GenPositivePrice()
+            from precio in GenPositiveFee()
             from year in GenYear()
             from month in GenMonth()
             from day in GenDayNotThree(year, month)
@@ -121,7 +121,7 @@ public class Property19_ProportionalBillingTests
 
         return Prop.ForAll(gen.ToArbitrary(), tuple =>
         {
-            var (precioPlan, year, month, day) = tuple;
+            var (mensualidad, year, month, day) = tuple;
             var fecha = new DateTime(year, month, day);
 
             // Manually compute expected result using the formula from Req 19.2
@@ -138,24 +138,24 @@ public class Property19_ProportionalBillingTests
 
             var diasTotalesMes = DateTime.DaysInMonth(fecha.Year, fecha.Month);
             var diasRestantes = (proximoDia3 - fecha).Days;
-            var expected = Math.Round((precioPlan / diasTotalesMes) * diasRestantes, 2);
+            var expected = Math.Round((mensualidad / diasTotalesMes) * diasRestantes, 2);
 
-            var result = _service.CalcularCuotaProporcional(precioPlan, fecha);
+            var result = _service.CalcularCuotaProporcional(mensualidad, fecha);
 
             return (result == expected)
-                .Label($"Expected {expected}, got {result} (price={precioPlan}, date={fecha:yyyy-MM-dd}, daysInMonth={diasTotalesMes}, daysRemaining={diasRestantes})");
+                .Label($"Expected {expected}, got {result} (price={mensualidad}, date={fecha:yyyy-MM-dd}, daysInMonth={diasTotalesMes}, daysRemaining={diasRestantes})");
         });
     }
 
     /// <summary>
-    /// For any valid plan price > 0 and any valid date, the cuota is always > 0 and &lt;= precioPlan.
+    /// For any valid monthly fee (CuotaMensual) > 0 and any valid date, the cuota is always > 0 and &lt;= mensualidad.
     /// **Validates: Requirements 19.2**
     /// </summary>
     [Property(MaxTest = 100)]
     public Property Result_AlwaysPositiveAndBounded()
     {
         var gen =
-            from precio in GenPositivePrice()
+            from precio in GenPositiveFee()
             from year in GenYear()
             from month in GenMonth()
             from day in Gen.Choose(1, DateTime.DaysInMonth(year, month))
@@ -163,13 +163,40 @@ public class Property19_ProportionalBillingTests
 
         return Prop.ForAll(gen.ToArbitrary(), tuple =>
         {
-            var (precioPlan, year, month, day) = tuple;
+            var (mensualidad, year, month, day) = tuple;
             var fecha = new DateTime(year, month, day);
 
-            var result = _service.CalcularCuotaProporcional(precioPlan, fecha);
+            var result = _service.CalcularCuotaProporcional(mensualidad, fecha);
 
-            return (result > 0m && result <= precioPlan)
-                .Label($"Expected 0 < cuota <= {precioPlan}, got {result} (date={fecha:yyyy-MM-dd})");
+            return (result > 0m && result <= mensualidad)
+                .Label($"Expected 0 < cuota <= {mensualidad}, got {result} (date={fecha:yyyy-MM-dd})");
+        });
+    }
+
+    /// <summary>
+    /// La hora del día no altera la cuota: se calcula sobre la fecha (no se pierde un día).
+    /// </summary>
+    [Property(MaxTest = 100)]
+    public Property Result_IsIndependentOfTimeOfDay()
+    {
+        var gen =
+            from fee in GenPositiveFee()
+            from year in GenYear()
+            from month in GenMonth()
+            from day in Gen.Choose(1, DateTime.DaysInMonth(year, month))
+            from segundos in Gen.Choose(0, 86399)
+            select (fee, year, month, day, segundos);
+
+        return Prop.ForAll(gen.ToArbitrary(), tuple =>
+        {
+            var (fee, year, month, day, segundos) = tuple;
+            var fecha = new DateTime(year, month, day);
+
+            var sinHora = _service.CalcularCuotaProporcional(fee, fecha);
+            var conHora = _service.CalcularCuotaProporcional(fee, fecha.AddSeconds(segundos));
+
+            return (sinHora == conHora)
+                .Label($"Sin hora {sinHora} vs con hora {conHora} (date={fecha:yyyy-MM-dd}, +{segundos}s)");
         });
     }
 }
