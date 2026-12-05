@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SaasPOS.Application.DTOs;
+using SaasPOS.Application.Helpers;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
@@ -17,6 +18,7 @@ public partial class TrialService : ITrialService
 {
     private readonly AppDbContext _context;
     private readonly ILogger<TrialService> _logger;
+    private readonly IBillingService? _billingService;
 
     /// <summary>Regex para validar RUC ecuatoriano: exactamente 13 dígitos numéricos.</summary>
     [GeneratedRegex(@"^\d{13}$")]
@@ -25,10 +27,16 @@ public partial class TrialService : ITrialService
     /// <summary>Duración estándar del período de prueba en días.</summary>
     private const int DuracionTrialDias = 15;
 
-    public TrialService(AppDbContext context, ILogger<TrialService> logger)
+    /// <summary>
+    /// El servicio de cobro es opcional y va al final para no romper construcciones existentes;
+    /// solo es necesario cuando la conversión registra la licencia. La inyección de dependencias
+    /// siempre lo provee.
+    /// </summary>
+    public TrialService(AppDbContext context, ILogger<TrialService> logger, IBillingService? billingService = null)
     {
         _context = context;
         _logger = logger;
+        _billingService = billingService;
     }
 
     /// <inheritdoc />
@@ -210,7 +218,19 @@ public partial class TrialService : ITrialService
         var estadoAnterior = suscripcion.Estado;
         var eraTrialExpirado = estadoAnterior == "Trial_Expirado";
         var fechaHoy = DateOnly.FromDateTime(DateTime.UtcNow);
-        var fechaProximoCorte = fechaHoy.AddDays(30);
+
+        // Inicio del cobro: hoy si el trial ya expiró; si sigue vigente, el fin real del trial
+        // (incluye extensiones) para no cobrar días ya regalados. Nunca antes de hoy.
+        var inicio = eraTrialExpirado || suscripcion.FechaProximoCorte < fechaHoy
+            ? fechaHoy
+            : suscripcion.FechaProximoCorte;
+
+        // Cuota, corte y proporcionalidad según el ciclo (corte el día 3)
+        var ciclo = CicloCobro.Calcular(plan.CuotaMensual, inicio);
+        var fechaProximoCorte = ciclo.ProximoCorte;
+
+        if (request.Licencia is not null && _billingService is null)
+            throw new InvalidOperationException("Servicio de cobro no disponible para registrar la licencia");
 
         await using var transaction = await _context.Database.BeginTransactionAsync();
 
@@ -219,17 +239,32 @@ public partial class TrialService : ITrialService
             // Actualizar suscripción
             suscripcion.Estado = "Activa";
             suscripcion.PlanId = plan.Id;
-            suscripcion.MontoCuota = plan.Precio;
+            suscripcion.MontoCuota = ciclo.Cuota;
+            suscripcion.EsProporcional = ciclo.EsProporcional;
             suscripcion.FechaProximoCorte = fechaProximoCorte;
-            suscripcion.FechaInicio = fechaHoy;
+            suscripcion.FechaInicio = inicio;
 
             // Actualizar el plan del comercio
             suscripcion.Comercio.PlanId = plan.Id;
 
-            // Si era Trial_Expirado, reactivar el comercio
+            // Si era Trial_Expirado, reactivar el comercio y limpiar el motivo de suspensión
             if (eraTrialExpirado)
             {
                 suscripcion.Comercio.Estado = "Activo";
+                suscripcion.Comercio.MotivoSuspension = null;
+            }
+
+            // Guardar antes de la licencia: esta lee el plan vigente del comercio desde la BD
+            await _context.SaveChangesAsync();
+
+            // Registrar la licencia dentro de esta misma transacción (el servicio no abre una propia)
+            if (request.Licencia is not null)
+            {
+                await _billingService!.RegistrarLicenciaAsync(
+                    suscripcion.ComercioId,
+                    request.Licencia.MetodoPago,
+                    request.Licencia.Referencia,
+                    superAdminId);
             }
 
             // Registrar audit log
@@ -250,9 +285,10 @@ public partial class TrialService : ITrialService
                     Estado = "Activa",
                     PlanId = plan.Id,
                     PlanNombre = plan.Nombre,
-                    MontoCuota = plan.Precio,
+                    MontoCuota = ciclo.Cuota,
+                    ciclo.EsProporcional,
                     FechaProximoCorte = fechaProximoCorte,
-                    FechaInicio = fechaHoy,
+                    FechaInicio = inicio,
                     Reactivacion = eraTrialExpirado
                 })
             };
@@ -266,7 +302,7 @@ public partial class TrialService : ITrialService
                 "Trial convertido exitosamente: SuscripcionId={SuscripcionId}, PlanId={PlanId}, Reactivacion={Reactivacion}",
                 suscripcionId, plan.Id, eraTrialExpirado);
 
-            return new ConversionResultDto(plan.Nombre, plan.Precio, fechaProximoCorte);
+            return new ConversionResultDto(plan.Nombre, ciclo.Cuota, fechaProximoCorte);
         }
         catch (Exception ex)
         {

@@ -364,6 +364,177 @@ public class BillingService : IBillingService
     }
 
     /// <inheritdoc />
+    public async Task<PagoComercio> RegistrarLicenciaAsync(int comercioId, string metodoPago, string? referencia, int registradoPor)
+    {
+        var comercio = await _db.Comercios
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(c => c.Id == comercioId)
+            ?? throw new InvalidOperationException("Comercio no encontrado");
+
+        // Una sola licencia inicial por comercio (el índice único parcial lo respalda en la BD)
+        var yaPagada = await _db.PagosComercio
+            .IgnoreQueryFilters()
+            .AnyAsync(p => p.ComercioId == comercioId && p.Tipo == TiposPago.Licencia);
+        if (yaPagada)
+            throw new InvalidOperationException("LICENCIA_YA_PAGADA");
+
+        // El monto es la licencia (Precio) del plan vigente del comercio
+        var plan = await _db.Planes
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(p => p.Id == comercio.PlanId)
+            ?? throw new InvalidOperationException("Plan no encontrado");
+
+        // El pago necesita una suscripción a la cual asociarse
+        var suscripcion = await _db.Suscripciones
+            .IgnoreQueryFilters()
+            .Where(s => s.ComercioId == comercioId)
+            .OrderByDescending(s => s.FechaInicio)
+            .ThenByDescending(s => s.Id)
+            .FirstOrDefaultAsync()
+            ?? throw new InvalidOperationException("El comercio no tiene suscripción");
+
+        var pago = new PagoComercio
+        {
+            ComercioId = comercioId,
+            SuscripcionId = suscripcion.Id,
+            MontoPagado = plan.Precio,
+            FechaPago = DateOnly.FromDateTime(DateTime.UtcNow),
+            MetodoPago = metodoPago,
+            Referencia = referencia,
+            RegistradoPor = registradoPor,
+            Tipo = TiposPago.Licencia,
+            PlanId = plan.Id
+        };
+        _db.PagosComercio.Add(pago);
+        await _db.SaveChangesAsync();
+
+        await _auditService.RegistrarAsync(
+            comercioId,
+            registradoPor,
+            "RegistrarLicencia",
+            "Comercios",
+            comercioId.ToString(),
+            null,
+            new { Monto = plan.Precio, PlanId = plan.Id, MetodoPago = metodoPago });
+
+        _logger.LogInformation(
+            "Licencia registrada para comercio {ComercioId}. Plan: {PlanId}, Monto: {Monto}",
+            comercioId, plan.Id, plan.Precio);
+
+        return pago;
+    }
+
+    /// <inheritdoc />
+    public async Task CambiarPlanAsync(int comercioId, int planId)
+    {
+        var comercio = await _db.Comercios
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(c => c.Id == comercioId)
+            ?? throw new InvalidOperationException("Comercio no encontrado");
+
+        // Mismo plan: no hay nada que hacer
+        if (comercio.PlanId == planId) return;
+
+        var planExiste = await _db.Planes
+            .IgnoreQueryFilters()
+            .AnyAsync(p => p.Id == planId);
+        if (!planExiste)
+            throw new InvalidOperationException("Plan no encontrado");
+
+        var planAnterior = comercio.PlanId;
+
+        // Si el llamador ya tiene una transacción abierta, se participa en ella
+        var transaccionPropia = _db.Database.CurrentTransaction is null
+            ? await _db.Database.BeginTransactionAsync()
+            : null;
+
+        try
+        {
+            comercio.PlanId = planId;
+
+            // Suscripción más reciente, también en Trial/Trial_Expirado. No se toca MontoCuota.
+            var suscripcion = await _db.Suscripciones
+                .IgnoreQueryFilters()
+                .Where(s => s.ComercioId == comercioId)
+                .OrderByDescending(s => s.FechaInicio)
+                .ThenByDescending(s => s.Id)
+                .FirstOrDefaultAsync();
+
+            if (suscripcion is not null)
+                suscripcion.PlanId = planId;
+            else
+                _logger.LogWarning(
+                    "Comercio {ComercioId} sin suscripción: el cambio de plan solo afecta al comercio",
+                    comercioId);
+
+            await _db.SaveChangesAsync();
+            if (transaccionPropia is not null)
+                await transaccionPropia.CommitAsync();
+        }
+        finally
+        {
+            if (transaccionPropia is not null)
+                await transaccionPropia.DisposeAsync();
+        }
+
+        await _auditService.RegistrarAsync(
+            comercioId,
+            null,
+            "CambiarPlan",
+            "Comercios",
+            comercioId.ToString(),
+            new { PlanId = planAnterior },
+            new { PlanId = planId });
+
+        _logger.LogInformation(
+            "Plan del comercio {ComercioId} cambiado de {PlanAnterior} a {PlanNuevo} sin cobro",
+            comercioId, planAnterior, planId);
+    }
+
+    /// <inheritdoc />
+    public async Task<ResumenCobroDto?> ObtenerResumenCobroAsync(int comercioId)
+    {
+        var comercio = await _db.Comercios
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(c => c.Id == comercioId);
+        if (comercio is null) return null;
+
+        var plan = await _db.Planes
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(p => p.Id == comercio.PlanId)
+            ?? throw new InvalidOperationException("Plan no encontrado");
+
+        var licencia = await _db.PagosComercio
+            .IgnoreQueryFilters()
+            .Where(p => p.ComercioId == comercioId && p.Tipo == TiposPago.Licencia)
+            .OrderBy(p => p.FechaPago)
+            .FirstOrDefaultAsync();
+
+        var suscripcion = await _db.Suscripciones
+            .IgnoreQueryFilters()
+            .Where(s => s.ComercioId == comercioId)
+            .OrderByDescending(s => s.FechaInicio)
+            .ThenByDescending(s => s.Id)
+            .FirstOrDefaultAsync();
+
+        return new ResumenCobroDto(
+            comercioId,
+            plan.Id,
+            plan.Nombre,
+            plan.Precio,
+            plan.CuotaMensual,
+            licencia is not null,
+            licencia?.MontoPagado ?? plan.Precio,
+            licencia?.FechaPago,
+            comercio.MotivoSuspension,
+            comercio.Estado,
+            suscripcion?.Estado,
+            suscripcion?.MontoCuota,
+            suscripcion?.EsProporcional,
+            suscripcion?.FechaProximoCorte);
+    }
+
+    /// <inheritdoc />
     public async Task<bool> RegistrarPagoAsync(int comercioId, PagoDto pago)
     {
         // 1. Buscar la suscripción más reciente de este comercio
