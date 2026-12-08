@@ -14,7 +14,9 @@ public record CreateComercioRequest(
     string Ruc,
     string RazonSocial,
     int PlanId,
-    bool UsaFacturacionSRI = false);
+    bool UsaFacturacionSRI = false,
+    /// <summary>Pago de la licencia inicial a registrar junto con el alta (opcional).</summary>
+    LicenciaPagoRequest? Licencia = null);
 
 public record UpdateComercioRequest(
     string RazonSocial,

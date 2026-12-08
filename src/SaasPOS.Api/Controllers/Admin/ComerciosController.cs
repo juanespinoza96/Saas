@@ -29,7 +29,7 @@ public class ComerciosController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/admin/comercios — List all comercios with plan info
+    /// GET /api/admin/comercios — Lista todos los comercios con la información del plan
     /// </summary>
     [HttpGet]
     public async Task<IActionResult> GetAll()
@@ -59,12 +59,12 @@ public class ComerciosController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/admin/comercios — Create new comercio (Req 2.1, 2.2, 17.1)
+    /// POST /api/admin/comercios — Crea un nuevo comercio (Req 2.1, 2.2, 17.1)
     /// </summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CreateComercioRequest request)
     {
-        // Validate RUC uniqueness (Req 2.2)
+        // Valida la unicidad del RUC (Req 2.2)
         var rucExists = await _db.Comercios
             .IgnoreQueryFilters()
             .AnyAsync(c => c.Ruc == request.Ruc);
@@ -72,7 +72,7 @@ public class ComerciosController : ControllerBase
         if (rucExists)
             return Conflict(new { error = "El RUC ya está registrado.", code = "RUC_DUPLICATE" });
 
-        // Validate Plan exists
+        // Valida que el plan exista
         var plan = await _db.Planes
             .IgnoreQueryFilters()
             .FirstOrDefaultAsync(p => p.Id == request.PlanId);
@@ -90,32 +90,62 @@ public class ComerciosController : ControllerBase
             FechaRegistro = DateTime.UtcNow
         };
 
-        _db.Comercios.Add(comercio);
-        await _db.SaveChangesAsync();
-
-        // Create ConfiguracionesComercio with default values (Req 17.1)
-        var configuracion = new ConfiguracionComercio
-        {
-            ComercioId = comercio.Id,
-            EsBarEscolar = false,
-            MostrarBotonCliente = true,
-            PermiteVentaEnNegativo = false,
-            ImpresionAutomaticaTicket = false
-        };
-
-        _db.ConfiguracionesComercio.Add(configuracion);
-        await _db.SaveChangesAsync();
-
-        // Req 15.1: Audit log for comercio creation
         var usuarioId = GetUsuarioId();
-        await _auditService.RegistrarAsync(
-            comercio.Id,
-            usuarioId,
-            "Crear",
-            "Comercios",
-            comercio.Id.ToString(),
-            null,
-            new { comercio.Id, comercio.Ruc, comercio.RazonSocial, comercio.PlanId, comercio.UsaFacturacionSRI, comercio.Estado });
+
+        // Alta atómica: comercio, configuración, suscripción y licencia (si viene)
+        // se confirman juntos. Si algo falla, el rollback no deja nada persistido.
+        await using var transaction = await _db.Database.BeginTransactionAsync();
+
+        try
+        {
+            _db.Comercios.Add(comercio);
+            await _db.SaveChangesAsync();
+
+            // Configuración por defecto del comercio (Req 17.1)
+            var configuracion = new ConfiguracionComercio
+            {
+                ComercioId = comercio.Id,
+                EsBarEscolar = false,
+                MostrarBotonCliente = true,
+                PermiteVentaEnNegativo = false,
+                ImpresionAutomaticaTicket = false
+            };
+
+            _db.ConfiguracionesComercio.Add(configuracion);
+            await _db.SaveChangesAsync();
+
+            // Suscripción inicial: cuota proporcional y corte el día 3 (ciclo de cobro)
+            await _billingService.ContratarPlanAsync(comercio.Id, comercio.PlanId, DateTime.UtcNow);
+
+            // Licencia inicial opcional (el servicio no abre transacción propia)
+            if (request.Licencia is not null)
+            {
+                await _billingService.RegistrarLicenciaAsync(
+                    comercio.Id,
+                    request.Licencia.MetodoPago,
+                    request.Licencia.Referencia,
+                    // Siempre hay un SuperAdmin autenticado (política SuperAdminOnly)
+                    usuarioId ?? 0);
+            }
+
+            // Req 15.1: registro de auditoría de la creación del comercio
+            await _auditService.RegistrarAsync(
+                comercio.Id,
+                usuarioId,
+                "Crear",
+                "Comercios",
+                comercio.Id.ToString(),
+                null,
+                new { comercio.Id, comercio.Ruc, comercio.RazonSocial, comercio.PlanId, comercio.UsaFacturacionSRI, comercio.Estado });
+
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            // Revierte todo lo escrito; la excepción la gestiona el middleware global
+            await transaction.RollbackAsync();
+            throw;
+        }
 
         var dto = new ComercioDto(
             comercio.Id,
@@ -131,7 +161,7 @@ public class ComerciosController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/admin/comercios/{id} — Get single comercio detail
+    /// GET /api/admin/comercios/{id} — Obtiene el detalle de un comercio
     /// </summary>
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetById(int id)
@@ -158,7 +188,7 @@ public class ComerciosController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/admin/comercios/{id} — Update comercio (RazonSocial, PlanId, UsaFacturacionSRI)
+    /// PUT /api/admin/comercios/{id} — Actualiza el comercio (RazonSocial, PlanId, UsaFacturacionSRI)
     /// Req 1.6: Si PlanId cambia, desactiva usuarios con roles no permitidos por el nuevo plan.
     /// </summary>
     [HttpPut("{id:int}")]
@@ -172,7 +202,7 @@ public class ComerciosController : ControllerBase
         if (comercio is null)
             return NotFound(new { error = "Comercio no encontrado.", code = "COMERCIO_NOT_FOUND" });
 
-        // Validate Plan exists
+        // Valida que el plan exista
         var plan = await _db.Planes
             .IgnoreQueryFilters()
             .FirstOrDefaultAsync(p => p.Id == request.PlanId);
@@ -180,24 +210,25 @@ public class ComerciosController : ControllerBase
         if (plan is null)
             return NotFound(new { error = "Plan no encontrado.", code = "PLAN_NOT_FOUND" });
 
-        // Capture previous values for audit
+        // Captura los valores previos para la auditoría
         var valoresAnteriores = new { comercio.Id, comercio.RazonSocial, PlanId = comercio.PlanId, comercio.UsaFacturacionSRI };
 
         var planCambio = comercio.PlanId != request.PlanId;
 
         comercio.RazonSocial = request.RazonSocial;
-        comercio.PlanId = request.PlanId;
         comercio.UsaFacturacionSRI = request.UsaFacturacionSRI;
 
         await _db.SaveChangesAsync();
 
-        // Req 1.6: Si el plan cambió, desactivar usuarios con roles no permitidos por el nuevo plan
+        // Req 1.6: Si el plan cambió, se usa el mismo camino que CambiarPlan (sincroniza
+        // comercio y suscripción, sin cobro) y se desactivan los usuarios con roles no permitidos
         if (planCambio)
         {
+            await _billingService.CambiarPlanAsync(id, request.PlanId);
             await DesactivarUsuariosConRolesInvalidosAsync(id, plan.Nombre);
         }
 
-        // Req 15.1: Audit log for comercio update
+        // Req 15.1: registro de auditoría de la actualización del comercio
         var usuarioId = GetUsuarioId();
         await _auditService.RegistrarAsync(
             comercio.Id,
@@ -222,8 +253,8 @@ public class ComerciosController : ControllerBase
     }
 
     /// <summary>
-    /// PATCH /api/admin/comercios/{id}/suspender — Suspend comercio (Req 2.3)
-    /// Sets Activo=false and invalidates all active sessions via blocklist.
+    /// PATCH /api/admin/comercios/{id}/suspender — Suspende el comercio (Req 2.3)
+    /// Establece Activo=false e invalida todas las sesiones activas mediante la blocklist.
     /// </summary>
     [HttpPatch("{id:int}/suspender")]
     public async Task<IActionResult> Suspender(int id)
@@ -236,12 +267,14 @@ public class ComerciosController : ControllerBase
             return NotFound(new { error = "Comercio no encontrado.", code = "COMERCIO_NOT_FOUND" });
 
         comercio.Estado = "Suspendido";
+        // Suspensión decidida por el SuperAdmin: un pago de mensualidad no la revierte
+        comercio.MotivoSuspension = MotivosSuspension.Administrativa;
         await _db.SaveChangesAsync();
 
-        // Invalidate all active sessions for this comercio (Req 2.3)
+        // Invalida todas las sesiones activas de este comercio (Req 2.3)
         _jtiBlocklist.BlockAllForComercio(id);
 
-        // Req 15.1: Audit log for comercio suspension
+        // Req 15.1: registro de auditoría de la suspensión del comercio
         var usuarioId = GetUsuarioId();
         await _auditService.RegistrarAsync(
             id,
@@ -256,9 +289,9 @@ public class ComerciosController : ControllerBase
     }
 
     /// <summary>
-    /// PATCH /api/admin/comercios/{id}/reactivar — Reactivate comercio (Req 2.4)
-    /// Sets Activo=true. Previously active users regain access automatically
-    /// because the blocklist timestamp is in the past for new tokens.
+    /// PATCH /api/admin/comercios/{id}/reactivar — Reactiva el comercio (Req 2.4)
+    /// Establece Activo=true. Los usuarios activos previamente recuperan el acceso automáticamente
+    /// porque la marca de tiempo de la blocklist es anterior a la de los tokens nuevos.
     /// </summary>
     [HttpPatch("{id:int}/reactivar")]
     public async Task<IActionResult> Reactivar(int id)
@@ -271,9 +304,11 @@ public class ComerciosController : ControllerBase
             return NotFound(new { error = "Comercio no encontrado.", code = "COMERCIO_NOT_FOUND" });
 
         comercio.Estado = "Activo";
+        // Al reactivar ya no hay motivo de suspensión
+        comercio.MotivoSuspension = null;
         await _db.SaveChangesAsync();
 
-        // Req 15.1: Audit log for comercio reactivation
+        // Req 15.1: registro de auditoría de la reactivación del comercio
         var usuarioId = GetUsuarioId();
         await _auditService.RegistrarAsync(
             id,
@@ -288,8 +323,8 @@ public class ComerciosController : ControllerBase
     }
 
     /// <summary>
-    /// PATCH /api/admin/comercios/{id}/plan — Change plan (Req 2.5, Req 1.6)
-    /// Updates PlanId on the Comercio; SubscriptionMiddleware applies new limits immediately.
+    /// PATCH /api/admin/comercios/{id}/plan — Cambia el plan (Req 2.5, Req 1.6)
+    /// Actualiza el PlanId del Comercio; SubscriptionMiddleware aplica los nuevos límites de inmediato.
     /// Si el nuevo plan no permite ciertos roles, los usuarios con esos roles quedan inactivos.
     /// </summary>
     [HttpPatch("{id:int}/plan")]
@@ -309,8 +344,9 @@ public class ComerciosController : ControllerBase
         if (plan is null)
             return NotFound(new { error = "Plan no encontrado.", code = "PLAN_NOT_FOUND" });
 
-        comercio.PlanId = request.PlanId;
-        await _db.SaveChangesAsync();
+        // Mismo camino que Update: sincroniza comercio y suscripción, sin cobro.
+        // Si el plan es el mismo no hace nada.
+        await _billingService.CambiarPlanAsync(id, request.PlanId);
 
         // Req 1.6: Desactivar usuarios con roles no permitidos por el nuevo plan
         var usuariosDesactivados = await DesactivarUsuariosConRolesInvalidosAsync(id, plan.Nombre);
@@ -359,7 +395,8 @@ public class ComerciosController : ControllerBase
                 p.FechaPago,
                 p.MetodoPago,
                 p.Referencia,
-                p.RegistradoPor))
+                p.RegistradoPor,
+                p.Tipo))
             .ToListAsync();
 
         return Ok(pagos);
@@ -371,12 +408,98 @@ public class ComerciosController : ControllerBase
     [HttpPost("{id:int}/pagos")]
     public async Task<IActionResult> RegistrarPago(int id, [FromBody] PagoDto request)
     {
-        var success = await _billingService.RegistrarPagoAsync(id, request);
+        bool success;
+        try
+        {
+            success = await _billingService.RegistrarPagoAsync(id, request);
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "TRIAL_REQUIERE_CONVERSION")
+        {
+            // Un trial no admite pago de mensualidad: primero debe convertirse
+            return Conflict(new
+            {
+                error = "El comercio está en período de prueba. Primero debe convertirse el trial a una suscripción paga antes de registrar una mensualidad.",
+                code = "TRIAL_REQUIERE_CONVERSION"
+            });
+        }
+
         if (!success)
             return NotFound(new { error = "No se encontró suscripción activa para el comercio.", code = "SUSCRIPCION_NOT_FOUND" });
 
         return Ok(new { message = "Pago registrado exitosamente." });
     }
+
+    /// <summary>
+    /// POST /api/admin/comercios/{id}/licencia — Registra el pago de la licencia inicial.
+    /// El monto es el Precio del plan vigente. No exige un estado de suscripción concreto
+    /// y nunca se registra al reactivar. Responde 409 si la licencia ya fue pagada.
+    /// </summary>
+    [HttpPost("{id:int}/licencia")]
+    public async Task<IActionResult> RegistrarLicencia(int id, [FromBody] LicenciaPagoRequest request)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.MetodoPago))
+            return BadRequest(new { error = "El método de pago es obligatorio.", code = "METODO_PAGO_REQUERIDO" });
+
+        var existe = await _db.Comercios
+            .IgnoreQueryFilters()
+            .AnyAsync(c => c.Id == id);
+
+        if (!existe)
+            return NotFound(new { error = "Comercio no encontrado.", code = "COMERCIO_NOT_FOUND" });
+
+        PagoComercio pago;
+        try
+        {
+            pago = await _billingService.RegistrarLicenciaAsync(
+                id,
+                request.MetodoPago,
+                request.Referencia,
+                // Siempre hay un SuperAdmin autenticado (política SuperAdminOnly)
+                GetUsuarioId() ?? 0);
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "LICENCIA_YA_PAGADA")
+        {
+            return LicenciaYaPagada();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        {
+            // Peticiones simultáneas: el índice único parcial en la BD rechaza la segunda
+            return LicenciaYaPagada();
+        }
+
+        return Ok(new PagoComercioDto(
+            pago.Id,
+            pago.ComercioId,
+            pago.SuscripcionId,
+            pago.MontoPagado,
+            pago.FechaPago,
+            pago.MetodoPago,
+            pago.Referencia,
+            pago.RegistradoPor,
+            pago.Tipo));
+    }
+
+    /// <summary>
+    /// GET /api/admin/comercios/{id}/cobro — Resumen de cobro: plan vigente, licencia,
+    /// motivo de suspensión, cuota y próximo corte.
+    /// </summary>
+    [HttpGet("{id:int}/cobro")]
+    public async Task<IActionResult> GetCobro(int id)
+    {
+        var resumen = await _billingService.ObtenerResumenCobroAsync(id);
+
+        if (resumen is null)
+            return NotFound(new { error = "Comercio no encontrado.", code = "COMERCIO_NOT_FOUND" });
+
+        return Ok(resumen);
+    }
+
+    private IActionResult LicenciaYaPagada() =>
+        Conflict(new
+        {
+            error = "La licencia de este comercio ya fue pagada.",
+            code = "LICENCIA_YA_PAGADA"
+        });
 
     /// <summary>
     /// Req 1.6: Desactiva usuarios activos cuyo rol no está permitido por el nuevo plan.
@@ -421,6 +544,6 @@ public class ComerciosController : ControllerBase
 }
 
 /// <summary>
-/// Request body for the PATCH /api/admin/comercios/{id}/plan endpoint
+/// Cuerpo de la petición para el endpoint PATCH /api/admin/comercios/{id}/plan endpoint
 /// </summary>
 public record CambiarPlanRequest(int PlanId);

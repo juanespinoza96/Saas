@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
 
@@ -69,14 +70,24 @@ public class TrialsController : ControllerBase
     {
         var superAdminId = GetUsuarioId();
 
+        // Si se envía la licencia, el método de pago es obligatorio
+        if (request?.Licencia is not null && string.IsNullOrWhiteSpace(request.Licencia.MetodoPago))
+            return BadRequest(new { error = "El método de pago es obligatorio.", code = "METODO_PAGO_REQUERIDO" });
+
         try
         {
-            var resultado = await _trialService.ConvertirTrialAsync(suscripcionId, request, superAdminId);
+            // La licencia (si viene) se registra en la misma transacción de la conversión
+            var resultado = await _trialService.ConvertirTrialAsync(suscripcionId, request!, superAdminId);
             return Ok(resultado);
         }
         catch (InvalidOperationException ex)
         {
             return MapErrorToResponse(ex.Message);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        {
+            // Peticiones simultáneas: el índice único parcial de la licencia rechaza la segunda
+            return MapErrorToResponse("LICENCIA_YA_PAGADA");
         }
     }
 
@@ -110,6 +121,7 @@ public class TrialsController : ControllerBase
             // 409 Conflict
             "RUC_DUPLICATE" => Conflict(new { error = "El RUC ya existe como Comercio.", code = errorCode }),
             "TRIAL_YA_UTILIZADO" => Conflict(new { error = "El RUC ya tiene historial de trial.", code = errorCode }),
+            "LICENCIA_YA_PAGADA" => Conflict(new { error = "La licencia de este comercio ya fue pagada.", code = errorCode }),
 
             // 400 Bad Request
             "CONVERSION_NO_APLICA" => BadRequest(new { error = "La suscripción no está en estado Trial ni Trial_Expirado.", code = errorCode }),

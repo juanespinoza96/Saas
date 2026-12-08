@@ -26,7 +26,7 @@ public class PlanesController : ControllerBase
     {
         var planes = await _db.Planes
             .IgnoreQueryFilters()
-            .Select(p => new PlanDto(p.Id, p.Nombre, p.Precio, p.LimiteUsuarios, p.LimiteAtributos))
+            .Select(p => new PlanDto(p.Id, p.Nombre, p.Precio, p.LimiteUsuarios, p.LimiteAtributos, p.CuotaMensual))
             .ToListAsync();
 
         return Ok(planes);
@@ -45,12 +45,18 @@ public class PlanesController : ControllerBase
         if (plan is null)
             return NotFound(new { error = "Plan no encontrado.", code = "PLAN_NOT_FOUND" });
 
+        // La mensualidad es opcional: si viene debe ser >= 0; si no viene, no cambia.
+        if (request.CuotaMensual is < 0)
+            return BadRequest(new { error = "La mensualidad no puede ser negativa.", code = "CUOTA_MENSUAL_INVALIDA" });
+
         plan.Precio = request.Precio;
+        if (request.CuotaMensual.HasValue)
+            plan.CuotaMensual = request.CuotaMensual.Value;
         plan.LimiteUsuarios = request.LimiteUsuarios;
         plan.LimiteAtributos = request.LimiteAtributos;
 
         await _db.SaveChangesAsync();
 
-        return Ok(new PlanDto(plan.Id, plan.Nombre, plan.Precio, plan.LimiteUsuarios, plan.LimiteAtributos));
+        return Ok(new PlanDto(plan.Id, plan.Nombre, plan.Precio, plan.LimiteUsuarios, plan.LimiteAtributos, plan.CuotaMensual));
     }
 }

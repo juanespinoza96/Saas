@@ -1,3 +1,5 @@
+using SaasPOS.Domain;
+
 namespace SaasPOS.Application.DTOs;
 
 public record PagoComercioDto(
@@ -8,4 +10,6 @@ public record PagoComercioDto(
     DateOnly FechaPago,
     string MetodoPago,
     string? Referencia,
-    int RegistradoPor);
+    int RegistradoPor,
+    /// <summary>Tipo del pago: Mensualidad o Licencia (por defecto, Mensualidad).</summary>
+    string Tipo = TiposPago.Mensualidad);
