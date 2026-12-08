@@ -33,6 +33,8 @@ public class RucUniquenessPropertyTests
 
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            // El alta ahora usa una transacción; InMemory no la soporta y solo avisa
+            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
             .Options;
 
         var db = new AppDbContext(options, tenantContextMock.Object);
