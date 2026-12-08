@@ -5,14 +5,11 @@ import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { TrialCreateForm } from './TrialCreateForm'
+import { LicenciaFields } from '../components/ui/LicenciaFields'
+import { buildLicencia } from '../lib/licencia'
 import type { TrialDto, TrialResumenDto, ConversionResultDto, ExtensionResultDto } from '../types/trial'
+import type { PlanDto } from '../types/cobro'
 
-/** Planes disponibles para conversión */
-const PLANES_DISPONIBLES = [
-  { id: 1, nombre: 'Básico', precio: 350 },
-  { id: 2, nombre: 'Intermedio', precio: 750 },
-  { id: 3, nombre: 'Empresarial', precio: 1200 },
-]
 
 export function TrialsPage() {
   // --- Estado principal ---
@@ -30,7 +27,12 @@ export function TrialsPage() {
     suscripcionId: number | null
     razonSocial: string
   }>({ isOpen: false, suscripcionId: null, razonSocial: '' })
-  const [planSeleccionado, setPlanSeleccionado] = useState<number>(PLANES_DISPONIBLES[0]!.id)
+  // Planes con licencia (precio, pago único) y mensualidad (cuotaMensual)
+  const [planes, setPlanes] = useState<PlanDto[]>([])
+  const [planSeleccionado, setPlanSeleccionado] = useState<number>(0)
+  const [registrarLicencia, setRegistrarLicencia] = useState(false)
+  const [metodoPagoLicencia, setMetodoPagoLicencia] = useState('Transferencia')
+  const [referenciaLicencia, setReferenciaLicencia] = useState('')
   const [convertLoading, setConvertLoading] = useState(false)
   const [convertError, setConvertError] = useState<string | null>(null)
   const [convertResult, setConvertResult] = useState<ConversionResultDto | null>(null)
@@ -64,10 +66,12 @@ export function TrialsPage() {
     try {
       setLoading(true)
       setError(null)
-      const [trialsData, resumenData] = await Promise.all([
+      const [trialsData, resumenData, planesData] = await Promise.all([
         obtenerTrials(),
         obtenerResumenTrials(),
+        apiRequest<PlanDto[]>('/api/admin/planes'),
       ])
+      setPlanes(planesData)
       // Ordenar por días restantes ascendente (expirados primero)
       trialsData.sort((a, b) => a.diasRestantes - b.diasRestantes)
       setTrials(trialsData)
@@ -83,7 +87,10 @@ export function TrialsPage() {
 
   function handleConvertir(trial: TrialDto) {
     setConvertModal({ isOpen: true, suscripcionId: trial.suscripcionId, razonSocial: trial.razonSocial })
-    setPlanSeleccionado(PLANES_DISPONIBLES[0]!.id)
+    setPlanSeleccionado(planes[0]?.id ?? 0)
+    setRegistrarLicencia(false)
+    setMetodoPagoLicencia('Transferencia')
+    setReferenciaLicencia('')
     setConvertError(null)
     setConvertResult(null)
   }
@@ -95,7 +102,10 @@ export function TrialsPage() {
     try {
       setConvertLoading(true)
       setConvertError(null)
-      const result = await convertirTrial(convertModal.suscripcionId, { planId: planSeleccionado })
+      const result = await convertirTrial(convertModal.suscripcionId, {
+        planId: planSeleccionado,
+        licencia: buildLicencia(registrarLicencia, metodoPagoLicencia, referenciaLicencia),
+      })
       setConvertResult(result)
       await fetchData()
     } catch (err) {
@@ -340,7 +350,7 @@ export function TrialsPage() {
               <p className="text-green-700 dark:text-green-300 font-medium">¡Conversión exitosa!</p>
               <ul className="mt-2 text-sm text-green-600 dark:text-green-400 space-y-1">
                 <li>Plan: {convertResult.nombrePlan}</li>
-                <li>Cuota mensual: ${convertResult.montoCuota}</li>
+                <li>Cuota proporcional del primer período: ${convertResult.montoCuota}</li>
                 <li>Próximo corte: {formatDateTime(convertResult.fechaProximoCorte)}</li>
               </ul>
             </div>
@@ -371,13 +381,24 @@ export function TrialsPage() {
                 onChange={(e) => setPlanSeleccionado(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-surface bg-white dark:bg-dark-bg text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-action-confirm"
               >
-                {PLANES_DISPONIBLES.map((plan) => (
+                {planes.map((plan) => (
                   <option key={plan.id} value={plan.id}>
-                    {plan.nombre} — ${plan.precio}/mes
+                    {plan.nombre} — Licencia ${plan.precio} (pago único) · ${plan.cuotaMensual}/mes
                   </option>
                 ))}
               </select>
             </div>
+
+            <LicenciaFields
+              registrar={registrarLicencia}
+              onRegistrarChange={setRegistrarLicencia}
+              metodoPago={metodoPagoLicencia}
+              onMetodoPagoChange={setMetodoPagoLicencia}
+              referencia={referenciaLicencia}
+              onReferenciaChange={setReferenciaLicencia}
+              montoLicencia={planes.find((p) => p.id === planSeleccionado)?.precio}
+              disabled={convertLoading}
+            />
 
             <div className="flex justify-end gap-3 pt-2">
               <Button

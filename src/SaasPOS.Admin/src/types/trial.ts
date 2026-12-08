@@ -1,5 +1,7 @@
 // Tipos TypeScript para el módulo de Prueba Gratuita (Trial)
 
+import type { LicenciaPagoRequest } from './cobro'
+
 // --- Request DTOs ---
 
 /** Solicitud para crear un comercio con trial */
@@ -14,6 +16,8 @@ export interface CreateTrialRequest {
 export interface ConvertTrialRequest {
   /** ID del plan destino (Básico, Intermedio o Empresarial) */
   planId: number
+  /** Pago de la licencia inicial a registrar junto con la conversión (opcional) */
+  licencia?: LicenciaPagoRequest
 }
 
 /** Solicitud para extender el período de trial */

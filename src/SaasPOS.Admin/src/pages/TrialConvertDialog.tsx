@@ -1,9 +1,12 @@
-import { useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { Modal } from '../components/ui/Modal'
 import { Button } from '../components/ui/Button'
-import { convertirTrial } from '../lib/api'
+import { apiRequest, convertirTrial } from '../lib/api'
 import { formatDateTime } from '../lib/dateUtils'
+import { LicenciaFields } from '../components/ui/LicenciaFields'
+import { buildLicencia } from '../lib/licencia'
 import type { ConversionResultDto } from '../types/trial'
+import type { PlanDto } from '../types/cobro'
 
 interface TrialConvertDialogProps {
   isOpen: boolean
@@ -12,13 +15,6 @@ interface TrialConvertDialogProps {
   suscripcionId: number
   razonSocial: string
 }
-
-/** Planes disponibles para conversión */
-const PLANES = [
-  { id: 1, nombre: 'Básico', precio: 350 },
-  { id: 2, nombre: 'Intermedio', precio: 750 },
-  { id: 3, nombre: 'Empresarial', precio: 1200 },
-] as const
 
 /** Mensajes de error según código del backend */
 const ERROR_MESSAGES: Record<string, string> = {
@@ -47,14 +43,31 @@ export function TrialConvertDialog({
   suscripcionId,
   razonSocial,
 }: TrialConvertDialogProps) {
+  const [planes, setPlanes] = useState<PlanDto[]>([])
   const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null)
+  const [registrarLicencia, setRegistrarLicencia] = useState(false)
+  const [metodoPago, setMetodoPago] = useState('Transferencia')
+  const [referencia, setReferencia] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ConversionResultDto | null>(null)
 
+  // Carga los planes con su licencia (Precio) y mensualidad (CuotaMensual)
+  useEffect(() => {
+    if (!isOpen) return
+    apiRequest<PlanDto[]>('/api/admin/planes')
+      .then(setPlanes)
+      .catch(() => setError('No se pudieron cargar los planes'))
+  }, [isOpen])
+
+  const planElegido = planes.find((p) => p.id === selectedPlanId)
+
   /** Resetea el estado interno al cerrar */
   function handleClose() {
     setSelectedPlanId(null)
+    setRegistrarLicencia(false)
+    setMetodoPago('Transferencia')
+    setReferencia('')
     setLoading(false)
     setError(null)
     setResult(null)
@@ -69,7 +82,10 @@ export function TrialConvertDialog({
     setError(null)
 
     try {
-      const response = await convertirTrial(suscripcionId, { planId: selectedPlanId })
+      const response = await convertirTrial(suscripcionId, {
+        planId: selectedPlanId,
+        licencia: buildLicencia(registrarLicencia, metodoPago, referencia),
+      })
       setResult(response)
 
       // Mostrar resultado brevemente y luego notificar éxito
@@ -100,7 +116,7 @@ export function TrialConvertDialog({
             </p>
             <ul className="text-sm text-green-700 dark:text-green-400 space-y-1">
               <li><span className="font-medium">Plan:</span> {result.nombrePlan}</li>
-              <li><span className="font-medium">Cuota mensual:</span> ${result.montoCuota}</li>
+              <li><span className="font-medium">Cuota proporcional del primer período:</span> ${result.montoCuota}</li>
               <li><span className="font-medium">Próximo corte:</span> {formatDateTime(result.fechaProximoCorte)}</li>
             </ul>
           </div>
@@ -120,7 +136,7 @@ export function TrialConvertDialog({
           </p>
 
           <div className="space-y-2">
-            {PLANES.map((plan) => (
+            {planes.map((plan) => (
               <label
                 key={plan.id}
                 className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors
@@ -143,11 +159,22 @@ export function TrialConvertDialog({
                   </span>
                 </div>
                 <span className="text-sm font-semibold text-gray-700 dark:text-dark-muted">
-                  ${plan.precio}/mes
+                  Licencia ${plan.precio} (pago único) · ${plan.cuotaMensual}/mes
                 </span>
               </label>
             ))}
           </div>
+
+          <LicenciaFields
+            registrar={registrarLicencia}
+            onRegistrarChange={setRegistrarLicencia}
+            metodoPago={metodoPago}
+            onMetodoPagoChange={setMetodoPago}
+            referencia={referencia}
+            onReferenciaChange={setReferencia}
+            montoLicencia={planElegido?.precio}
+            disabled={loading}
+          />
 
           {/* Botones de acción */}
           <div className="flex justify-end gap-3 pt-2">
@@ -167,3 +194,4 @@ export function TrialConvertDialog({
     </Modal>
   )
 }
+

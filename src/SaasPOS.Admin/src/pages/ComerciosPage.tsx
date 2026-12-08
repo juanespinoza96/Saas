@@ -6,6 +6,9 @@ import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { RecuperacionDuenosModal } from '../components/RecuperacionDuenosModal'
+import { LicenciaFields } from '../components/ui/LicenciaFields'
+import { buildLicencia } from '../lib/licencia'
+import type { CreateComercioRequest, PlanDto } from '../types/cobro'
 
 type EstadoComercio = 'Activo' | 'Por vencer' | 'En mora' | 'Suspendido'
 
@@ -58,11 +61,11 @@ export function ComerciosPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  // Filters
+  // Filtros
   const [filtroEstado, setFiltroEstado] = useState('Todos')
   const [busqueda, setBusqueda] = useState('')
 
-  // Confirm dialog state
+  // Estado del diálogo de confirmación
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean
     title: string
@@ -72,7 +75,7 @@ export function ComerciosPage() {
   }>({ isOpen: false, title: '', message: '', variant: 'danger', action: null })
   const [confirmLoading, setConfirmLoading] = useState(false)
 
-  // Payment modal state
+  // Estado del modal de pago
   const [pagoModal, setPagoModal] = useState<{ isOpen: boolean; comercioId: number | null; comercioNombre: string }>({
     isOpen: false,
     comercioId: null,
@@ -85,9 +88,69 @@ export function ComerciosPage() {
   // Modal de recuperación de contraseña de dueños (cross-tenant)
   const [showRecuperacion, setShowRecuperacion] = useState(false)
 
+  // Estado del modal de alta de comercio (con licencia inicial opcional)
+  const [altaAbierta, setAltaAbierta] = useState(false)
+  const [planes, setPlanes] = useState<PlanDto[]>([])
+  const [altaRuc, setAltaRuc] = useState('')
+  const [altaRazonSocial, setAltaRazonSocial] = useState('')
+  const [altaPlanId, setAltaPlanId] = useState<number | null>(null)
+  const [altaUsaSri, setAltaUsaSri] = useState(false)
+  const [altaRegistrarLicencia, setAltaRegistrarLicencia] = useState(false)
+  const [altaMetodoPago, setAltaMetodoPago] = useState('Transferencia')
+  const [altaReferencia, setAltaReferencia] = useState('')
+  const [altaLoading, setAltaLoading] = useState(false)
+  const [altaError, setAltaError] = useState<string | null>(null)
+
   useEffect(() => {
     fetchComercios()
   }, [])
+
+  /** Abre el modal de alta y carga los planes (licencia y mensualidad) */
+  async function handleAbrirAlta() {
+    setAltaRuc('')
+    setAltaRazonSocial('')
+    setAltaPlanId(null)
+    setAltaUsaSri(false)
+    setAltaRegistrarLicencia(false)
+    setAltaMetodoPago('Transferencia')
+    setAltaReferencia('')
+    setAltaError(null)
+    setAltaAbierta(true)
+    try {
+      setPlanes(await apiRequest<PlanDto[]>('/api/admin/planes'))
+    } catch {
+      setAltaError('No se pudieron cargar los planes')
+    }
+  }
+
+  /** Envía el alta; `licencia` solo viaja si se marcó registrar el pago */
+  async function handleSubmitAlta(e: React.FormEvent) {
+    e.preventDefault()
+    if (altaPlanId === null) {
+      setAltaError('Seleccione un plan')
+      return
+    }
+    const body: CreateComercioRequest = {
+      ruc: altaRuc.trim(),
+      razonSocial: altaRazonSocial.trim(),
+      planId: altaPlanId,
+      usaFacturacionSRI: altaUsaSri,
+      licencia: buildLicencia(altaRegistrarLicencia, altaMetodoPago, altaReferencia),
+    }
+    try {
+      setAltaLoading(true)
+      setAltaError(null)
+      await apiRequest('/api/admin/comercios', { method: 'POST', body })
+      setAltaAbierta(false)
+      await fetchComercios()
+    } catch (err) {
+      setAltaError(err instanceof Error ? err.message : 'Error al crear el comercio')
+    } finally {
+      setAltaLoading(false)
+    }
+  }
+
+  const planAlta = planes.find((p) => p.id === altaPlanId)
 
   async function fetchComercios() {
     try {
@@ -112,7 +175,7 @@ export function ComerciosPage() {
     })
   }, [comercios, filtroEstado, busqueda])
 
-  // --- Actions ---
+  // --- Acciones ---
 
   function handleSuspender(comercio: Comercio) {
     setConfirmDialog({
@@ -197,12 +260,17 @@ export function ComerciosPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <h2 className="text-2xl font-bold text-gray-900 dark:text-dark-text">Gestión de Comercios</h2>
         {/* Abre el modal cross-tenant de recuperación de contraseña de dueños (Req 13.1) */}
-        <Button variant="edit" onClick={() => setShowRecuperacion(true)}>
-          Recuperación de contraseña (Dueños)
-        </Button>
+        <div className="flex gap-2 flex-wrap">
+          <Button variant="confirm" onClick={handleAbrirAlta}>
+            Nuevo Comercio
+          </Button>
+          <Button variant="edit" onClick={() => setShowRecuperacion(true)}>
+            Recuperación de contraseña (Dueños)
+          </Button>
+        </div>
       </div>
 
-      {/* Filters */}
+      {/* Filtros */}
       <div className="flex flex-col sm:flex-row gap-4">
         <div className="flex-1">
           <label htmlFor="busqueda" className="sr-only">
@@ -243,7 +311,7 @@ export function ComerciosPage() {
         </div>
       )}
 
-      {/* Table */}
+      {/* Tabla */}
       {loading ? (
         <div className="flex items-center justify-center py-16">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-action-confirm" />
@@ -336,7 +404,7 @@ export function ComerciosPage() {
         </div>
       )}
 
-      {/* Confirm Dialog */}
+      {/* Diálogo de confirmación */}
       <ConfirmDialog
         isOpen={confirmDialog.isOpen}
         title={confirmDialog.title}
@@ -348,7 +416,7 @@ export function ComerciosPage() {
         onCancel={() => setConfirmDialog({ isOpen: false, title: '', message: '', variant: 'danger', action: null })}
       />
 
-      {/* Payment Modal */}
+      {/* Modal de pago */}
       <Modal
         isOpen={pagoModal.isOpen}
         onClose={() => setPagoModal({ isOpen: false, comercioId: null, comercioNombre: '' })}
@@ -422,6 +490,97 @@ export function ComerciosPage() {
             </Button>
             <Button type="submit" variant="confirm" disabled={pagoLoading}>
               {pagoLoading ? 'Registrando...' : 'Registrar Pago'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal de alta de comercio con licencia inicial opcional */}
+      <Modal isOpen={altaAbierta} onClose={() => setAltaAbierta(false)} title="Nuevo Comercio">
+        <form onSubmit={handleSubmitAlta} className="space-y-4">
+          {altaError && (
+            <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
+              <p className="text-sm text-red-700 dark:text-red-300">{altaError}</p>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="alta-ruc" className="block text-sm font-medium text-gray-700 dark:text-dark-text/80 mb-1">
+              RUC
+            </label>
+            <input
+              id="alta-ruc"
+              type="text"
+              value={altaRuc}
+              maxLength={13}
+              onChange={(e) => setAltaRuc(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-surface bg-white dark:bg-dark-bg text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-action-confirm"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="alta-razon" className="block text-sm font-medium text-gray-700 dark:text-dark-text/80 mb-1">
+              Razón social
+            </label>
+            <input
+              id="alta-razon"
+              type="text"
+              value={altaRazonSocial}
+              onChange={(e) => setAltaRazonSocial(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-surface bg-white dark:bg-dark-bg text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-action-confirm"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="alta-plan" className="block text-sm font-medium text-gray-700 dark:text-dark-text/80 mb-1">
+              Plan
+            </label>
+            <select
+              id="alta-plan"
+              value={altaPlanId ?? ''}
+              onChange={(e) => setAltaPlanId(e.target.value ? Number(e.target.value) : null)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-surface bg-white dark:bg-dark-bg text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-action-confirm"
+              required
+            >
+              <option value="">Seleccione un plan</option>
+              {planes.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.nombre} — Licencia ${p.precio} (pago único) · ${p.cuotaMensual}/mes
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-dark-text/80">
+            <input
+              type="checkbox"
+              checked={altaUsaSri}
+              onChange={(e) => setAltaUsaSri(e.target.checked)}
+              className="w-4 h-4"
+            />
+            Usa facturación electrónica SRI
+          </label>
+
+          {/* Bloque opcional: registra el pago de la licencia en el mismo alta */}
+          <LicenciaFields
+            registrar={altaRegistrarLicencia}
+            onRegistrarChange={setAltaRegistrarLicencia}
+            metodoPago={altaMetodoPago}
+            onMetodoPagoChange={setAltaMetodoPago}
+            referencia={altaReferencia}
+            onReferenciaChange={setAltaReferencia}
+            montoLicencia={planAlta?.precio}
+            disabled={altaLoading}
+          />
+
+          <div className="flex justify-end gap-3 pt-2">
+            <Button type="button" variant="neutral" onClick={() => setAltaAbierta(false)} disabled={altaLoading}>
+              Cancelar
+            </Button>
+            <Button type="submit" variant="confirm" disabled={altaLoading}>
+              {altaLoading ? 'Creando...' : 'Crear Comercio'}
             </Button>
           </div>
         </form>
