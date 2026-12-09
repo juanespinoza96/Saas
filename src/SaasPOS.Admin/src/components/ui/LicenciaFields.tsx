@@ -1,5 +1,4 @@
-/** Métodos de pago admitidos al registrar la licencia */
-const METODOS_PAGO = ['Transferencia', 'Efectivo', 'Tarjeta', 'Cheque']
+import { METODOS_PAGO } from '../../lib/metodosPago'
 
 interface LicenciaFieldsProps {
   /** Si se registra la licencia al convertir */

@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { RecuperacionDuenosModal } from '../components/RecuperacionDuenosModal'
 import { LicenciaFields } from '../components/ui/LicenciaFields'
 import { buildLicencia } from '../lib/licencia'
+import { METODOS_PAGO, METODO_PAGO_POR_DEFECTO } from '../lib/metodosPago'
 import type { CreateComercioRequest, PlanDto } from '../types/cobro'
 
 type EstadoComercio = 'Activo' | 'Por vencer' | 'En mora' | 'Suspendido'
@@ -34,13 +35,6 @@ const ESTADO_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'Por vencer', label: 'Por vencer' },
   { value: 'En mora', label: 'En mora' },
   { value: 'Suspendido', label: 'Suspendido' },
-]
-
-const METODO_PAGO_OPTIONS = [
-  { value: 'transferencia', label: 'Transferencia bancaria' },
-  { value: 'efectivo', label: 'Efectivo' },
-  { value: 'tarjeta', label: 'Tarjeta de crédito/débito' },
-  { value: 'cheque', label: 'Cheque' },
 ]
 
 function getEstadoBadgeClasses(estado: EstadoComercio): string {
@@ -81,7 +75,7 @@ export function ComerciosPage() {
     comercioId: null,
     comercioNombre: '',
   })
-  const [pagoForm, setPagoForm] = useState<PagoForm>({ montoPagado: '', metodoPago: 'transferencia', referencia: '' })
+  const [pagoForm, setPagoForm] = useState<PagoForm>({ montoPagado: '', metodoPago: METODO_PAGO_POR_DEFECTO, referencia: '' })
   const [pagoLoading, setPagoLoading] = useState(false)
   const [pagoError, setPagoError] = useState<string | null>(null)
 
@@ -96,7 +90,7 @@ export function ComerciosPage() {
   const [altaPlanId, setAltaPlanId] = useState<number | null>(null)
   const [altaUsaSri, setAltaUsaSri] = useState(false)
   const [altaRegistrarLicencia, setAltaRegistrarLicencia] = useState(false)
-  const [altaMetodoPago, setAltaMetodoPago] = useState('Transferencia')
+  const [altaMetodoPago, setAltaMetodoPago] = useState<string>(METODO_PAGO_POR_DEFECTO)
   const [altaReferencia, setAltaReferencia] = useState('')
   const [altaLoading, setAltaLoading] = useState(false)
   const [altaError, setAltaError] = useState<string | null>(null)
@@ -112,7 +106,7 @@ export function ComerciosPage() {
     setAltaPlanId(null)
     setAltaUsaSri(false)
     setAltaRegistrarLicencia(false)
-    setAltaMetodoPago('Transferencia')
+    setAltaMetodoPago(METODO_PAGO_POR_DEFECTO)
     setAltaReferencia('')
     setAltaError(null)
     setAltaAbierta(true)
@@ -217,7 +211,7 @@ export function ComerciosPage() {
 
   function handleRegistrarPago(comercio: Comercio) {
     setPagoModal({ isOpen: true, comercioId: comercio.id, comercioNombre: comercio.razonSocial })
-    setPagoForm({ montoPagado: '', metodoPago: 'transferencia', referencia: '' })
+    setPagoForm({ montoPagado: '', metodoPago: METODO_PAGO_POR_DEFECTO, referencia: '' })
     setPagoError(null)
   }
 
@@ -456,9 +450,9 @@ export function ComerciosPage() {
               onChange={(e) => setPagoForm({ ...pagoForm, metodoPago: e.target.value })}
               className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-surface bg-white dark:bg-dark-bg text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-action-confirm"
             >
-              {METODO_PAGO_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
+              {METODOS_PAGO.map((m) => (
+                <option key={m} value={m}>
+                  {m}
                 </option>
               ))}
             </select>

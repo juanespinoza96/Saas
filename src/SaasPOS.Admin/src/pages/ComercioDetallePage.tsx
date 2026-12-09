@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { RecuperacionDuenosModal } from '../components/RecuperacionDuenosModal'
 import { LicenciaFields } from '../components/ui/LicenciaFields'
 import { buildLicencia } from '../lib/licencia'
+import { METODOS_PAGO, METODO_PAGO_POR_DEFECTO } from '../lib/metodosPago'
 import type { ResumenCobroDto, TipoPago } from '../types/cobro'
 
 /** Formatea una fecha DateOnly (YYYY-MM-DD) sin desfase de zona horaria */
@@ -66,7 +67,7 @@ export function ComercioDetallePage() {
   const [cobro, setCobro] = useState<ResumenCobroDto | null>(null)
   // Registro de la licencia pendiente (modal del panel Cobro)
   const [showLicencia, setShowLicencia] = useState(false)
-  const [licenciaMetodo, setLicenciaMetodo] = useState('Transferencia')
+  const [licenciaMetodo, setLicenciaMetodo] = useState<string>(METODO_PAGO_POR_DEFECTO)
   const [licenciaReferencia, setLicenciaReferencia] = useState('')
   const [licenciaError, setLicenciaError] = useState<string | null>(null)
   // Secciones cuya carga falló (la pantalla sigue visible con el resto)
@@ -220,7 +221,7 @@ export function ComercioDetallePage() {
   }
 
   const abrirLicencia = () => {
-    setLicenciaMetodo('Transferencia')
+    setLicenciaMetodo(METODO_PAGO_POR_DEFECTO)
     setLicenciaReferencia('')
     setLicenciaError(null)
     setShowLicencia(true)
@@ -601,9 +602,9 @@ export function ComercioDetallePage() {
               className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-surface dark:bg-dark-bg dark:text-dark-text focus:ring-2 focus:ring-action-confirm focus:border-transparent"
             >
               <option value="">Seleccionar...</option>
-              <option value="Transferencia">Transferencia</option>
-              <option value="Efectivo">Efectivo</option>
-              <option value="Tarjeta">Tarjeta</option>
+              {METODOS_PAGO.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
             </select>
           </div>
           <div>
