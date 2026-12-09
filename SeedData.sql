@@ -8,22 +8,24 @@
 -- ============================================================
 -- 1. PLANES
 -- ============================================================
-INSERT INTO "Planes" ("Id", "Nombre", "Precio", "LimiteUsuarios", "LimiteAtributos", "LimiteSucursales") VALUES
-(1, 'Básico', 350.00, 2, 2, 1),
-(2, 'Intermedio', 750.00, 3, 5, 0),
-(3, 'Empresarial', 1200.00, 0, 0, 0);
+-- "Precio" es la licencia (pago único); "CuotaMensual" es la mensualidad.
+INSERT INTO "Planes" ("Id", "Nombre", "Precio", "CuotaMensual", "LimiteUsuarios", "LimiteAtributos", "LimiteSucursales") VALUES
+(1, 'Básico', 350.00, 50.00, 2, 2, 1),
+(2, 'Intermedio', 750.00, 200.00, 3, 5, 0),
+(3, 'Empresarial', 1200.00, 420.00, 0, 0, 0);
 
 SELECT setval(pg_get_serial_sequence('"Planes"', 'Id'), (SELECT MAX("Id") FROM "Planes"));
 
 -- ============================================================
 -- 2. COMERCIOS
 -- ============================================================
-INSERT INTO "Comercios" ("Id", "Ruc", "RazonSocial", "PlanId", "UsaFacturacionSRI", "RutaFirmaElectronica", "ClaveFirmaEncriptada", "Estado", "FechaRegistro") VALUES
-(1, '1234567890001', 'Comercio Demo', 3, false, NULL, NULL, 'Activo', '2026-06-24T20:50:17.321Z'),
-(2, '0912345678001', 'Moda Express S.A.', 1, false, NULL, NULL, 'Activo', '2025-01-01T13:00:00.000Z'),
-(3, '1798765432001', 'Sabores del Valle Cía. Ltda.', 2, true, NULL, NULL, 'Activo', '2025-01-10T15:00:00.000Z'),
-(4, '0501234567001', 'Bar Escolar Unidad Educativa Nacional', 1, false, NULL, NULL, 'Activo', '2024-12-01T14:00:00.000Z'),
-(5, '1891234567001', 'Negocio Moroso S.A.', 2, false, NULL, NULL, 'Suspendido', '2024-11-01T14:00:00.000Z');
+-- "MotivoSuspension": solo el comercio 5 (suspendido por mora) lleva motivo.
+INSERT INTO "Comercios" ("Id", "Ruc", "RazonSocial", "PlanId", "UsaFacturacionSRI", "RutaFirmaElectronica", "ClaveFirmaEncriptada", "Estado", "MotivoSuspension", "FechaRegistro") VALUES
+(1, '1234567890001', 'Comercio Demo', 3, false, NULL, NULL, 'Activo', NULL, '2026-06-24T20:50:17.321Z'),
+(2, '0912345678001', 'Moda Express S.A.', 1, false, NULL, NULL, 'Activo', NULL, '2025-01-01T13:00:00.000Z'),
+(3, '1798765432001', 'Sabores del Valle Cía. Ltda.', 2, true, NULL, NULL, 'Activo', NULL, '2025-01-10T15:00:00.000Z'),
+(4, '0501234567001', 'Bar Escolar Unidad Educativa Nacional', 1, false, NULL, NULL, 'Activo', NULL, '2024-12-01T14:00:00.000Z'),
+(5, '1891234567001', 'Negocio Moroso S.A.', 2, false, NULL, NULL, 'Suspendido', 'Mora', '2024-11-01T14:00:00.000Z');
 
 SELECT setval(pg_get_serial_sequence('"Comercios"', 'Id'), (SELECT MAX("Id") FROM "Comercios"));
 
@@ -247,11 +249,11 @@ SELECT setval(pg_get_serial_sequence('"Clientes"', 'Id'), (SELECT MAX("Id") FROM
 -- 12. SUSCRIPCIONES
 -- ============================================================
 INSERT INTO "Suscripciones" ("Id", "ComercioId", "PlanId", "FechaInicio", "FechaProximoCorte", "MontoCuota", "EsProporcional", "Estado", "FechaUltimoPago") VALUES
-(1, 1, 3, '2026-06-24T05:00:00.000Z', '2026-07-03T05:00:00.000Z', 1200.00, false, 'Activo', NULL),
-(2, 2, 1, '2025-01-01T05:00:00.000Z', '2025-02-03T05:00:00.000Z', 350.00, false, 'Activo', '2025-01-03T05:00:00.000Z'),
-(3, 3, 2, '2025-01-10T05:00:00.000Z', '2025-02-03T05:00:00.000Z', 562.50, true, 'Activo', '2025-01-10T05:00:00.000Z'),
-(4, 4, 1, '2024-12-01T05:00:00.000Z', '2025-01-03T05:00:00.000Z', 350.00, false, 'PorVencer', NULL),
-(5, 5, 2, '2024-11-01T05:00:00.000Z', '2024-12-03T05:00:00.000Z', 750.00, false, 'Suspendido', NULL);
+(1, 1, 3, '2026-06-24T05:00:00.000Z', '2026-07-03T05:00:00.000Z', 420.00, false, 'Activo', NULL),
+(2, 2, 1, '2025-01-01T05:00:00.000Z', '2025-02-03T05:00:00.000Z', 50.00, false, 'Activo', '2025-01-03T05:00:00.000Z'),
+(3, 3, 2, '2025-01-10T05:00:00.000Z', '2025-02-03T05:00:00.000Z', 154.84, true, 'Activo', '2025-01-10T05:00:00.000Z'),
+(4, 4, 1, '2024-12-01T05:00:00.000Z', '2025-01-03T05:00:00.000Z', 50.00, false, 'PorVencer', NULL),
+(5, 5, 2, '2024-11-01T05:00:00.000Z', '2024-12-03T05:00:00.000Z', 200.00, false, 'Suspendido', NULL);
 
 SELECT setval(pg_get_serial_sequence('"Suscripciones"', 'Id'), (SELECT MAX("Id") FROM "Suscripciones"));
 
@@ -315,10 +317,18 @@ SELECT setval(pg_get_serial_sequence('"ConfiguracionesComprobante"', 'Id'), (SEL
 -- ============================================================
 -- 15. PAGOS COMERCIO
 -- ============================================================
-INSERT INTO "PagosComercio" ("Id", "ComercioId", "SuscripcionId", "MontoPagado", "FechaPago", "MetodoPago", "Referencia", "RegistradoPor") VALUES
-(1, 1, 1, 1200.00, '2025-01-03T05:00:00.000Z', 'Transferencia', 'TRF-2025-001', 1),
-(2, 2, 2, 350.00, '2025-01-03T05:00:00.000Z', 'Efectivo', 'REC-001', 1),
-(3, 3, 3, 562.50, '2025-01-10T05:00:00.000Z', 'Transferencia', 'TRF-2025-003', 1);
+-- Ids 1 a 3: mensualidades de ejemplo. Ids 4 a 8: licencia (pago único) de cada
+-- comercio, con su PlanId, el monto de Planes.Precio y la fecha de registro del comercio.
+-- Los comercios 4 y 5 (moroso) no llevan pago de mensualidad de ejemplo.
+INSERT INTO "PagosComercio" ("Id", "ComercioId", "SuscripcionId", "MontoPagado", "FechaPago", "MetodoPago", "Referencia", "RegistradoPor", "Tipo", "PlanId") VALUES
+(1, 1, 1, 420.00, '2025-01-03T05:00:00.000Z', 'Transferencia', 'TRF-2025-001', 1, 'Mensualidad', NULL),
+(2, 2, 2, 50.00, '2025-01-03T05:00:00.000Z', 'Efectivo', 'REC-001', 1, 'Mensualidad', NULL),
+(3, 3, 3, 154.84, '2025-01-10T05:00:00.000Z', 'Transferencia', 'TRF-2025-003', 1, 'Mensualidad', NULL),
+(4, 1, 1, 1200.00, '2026-06-24T05:00:00.000Z', 'Transferencia', 'LIC-1', 1, 'Licencia', 3),
+(5, 2, 2, 350.00, '2025-01-01T05:00:00.000Z', 'Transferencia', 'LIC-2', 1, 'Licencia', 1),
+(6, 3, 3, 750.00, '2025-01-10T05:00:00.000Z', 'Transferencia', 'LIC-3', 1, 'Licencia', 2),
+(7, 4, 4, 350.00, '2024-12-01T05:00:00.000Z', 'Transferencia', 'LIC-4', 1, 'Licencia', 1),
+(8, 5, 5, 750.00, '2024-11-01T05:00:00.000Z', 'Transferencia', 'LIC-5', 1, 'Licencia', 2);
 
 SELECT setval(pg_get_serial_sequence('"PagosComercio"', 'Id'), (SELECT MAX("Id") FROM "PagosComercio"));
 
@@ -483,7 +493,7 @@ INSERT INTO "LogsAuditoria" ("Id", "ComercioId", "UsuarioId", "Accion", "FechaHo
 (3, 1, 2, 'Precio Modificado', '2025-01-15T14:00:00.000Z', 'Productos', '3', '{"PrecioLista": 22}', '{"PrecioLista": 25}'),
 (4, 1, 4, 'Venta Registrada', '2025-01-15T15:30:00.000Z', 'Ventas', '1', NULL, '{"Total": 37.5, "MetodoPago": "Efectivo"}'),
 (5, 1, 4, 'Acceso Denegado', '2025-01-16T19:30:00.000Z', 'Seguridad', '0', NULL, '{"Motivo": "Cajero intentó acceder a configuración"}'),
-(6, 2, 1, 'Pago Registrado', '2025-01-03T16:00:00.000Z', 'PagosComercio', '2', NULL, '{"MontoPagado": 350}'),
+(6, 2, 1, 'Pago Registrado', '2025-01-03T16:00:00.000Z', 'PagosComercio', '2', NULL, '{"MontoPagado": 50}'),
 (7, 5, 1, 'Comercio Suspendido', '2024-12-06T11:00:00.000Z', 'Comercios', '5', '{"Estado": "Activo"}', '{"Estado": "Suspendido"}'),
 (8, 1, NULL, 'Login Fallido', '2025-01-19T08:15:00.000Z', 'Seguridad', '0', NULL, '{"IP": "203.0.113.45", "Email": "inexistente@test.com"}');
 
