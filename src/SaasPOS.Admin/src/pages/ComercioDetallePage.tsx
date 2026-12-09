@@ -6,6 +6,15 @@ import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { RecuperacionDuenosModal } from '../components/RecuperacionDuenosModal'
+import { LicenciaFields } from '../components/ui/LicenciaFields'
+import { buildLicencia } from '../lib/licencia'
+import type { ResumenCobroDto, TipoPago } from '../types/cobro'
+
+/** Formatea una fecha DateOnly (YYYY-MM-DD) sin desfase de zona horaria */
+function formatFechaSolo(fecha: string): string {
+  const [y, m, d] = fecha.split('-')
+  return `${d}/${m}/${y}`
+}
 
 interface Comercio {
   id: number
@@ -34,6 +43,8 @@ interface Pago {
   fechaPago: string
   metodoPago: string
   referencia: string
+  /** Tipo de pago: Mensualidad o Licencia (pago único) */
+  tipo: TipoPago
 }
 
 interface Plan {
@@ -51,10 +62,19 @@ export function ComercioDetallePage() {
   const [usuarios, setUsuarios] = useState<Usuario[]>([])
   const [pagos, setPagos] = useState<Pago[]>([])
   const [planes, setPlanes] = useState<Plan[]>([])
+  // Resumen de cobro que alimenta el panel "Cobro"
+  const [cobro, setCobro] = useState<ResumenCobroDto | null>(null)
+  // Registro de la licencia pendiente (modal del panel Cobro)
+  const [showLicencia, setShowLicencia] = useState(false)
+  const [licenciaMetodo, setLicenciaMetodo] = useState('Transferencia')
+  const [licenciaReferencia, setLicenciaReferencia] = useState('')
+  const [licenciaError, setLicenciaError] = useState<string | null>(null)
+  // Secciones cuya carga falló (la pantalla sigue visible con el resto)
+  const [seccionesFallidas, setSeccionesFallidas] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<TabKey>('info')
 
-  // Action states
+  // Estados de las acciones
   const [confirmSuspend, setConfirmSuspend] = useState(false)
   const [confirmReactivate, setConfirmReactivate] = useState(false)
   const [showChangePlan, setShowChangePlan] = useState(false)
@@ -62,10 +82,10 @@ export function ComercioDetallePage() {
   const [showRecuperacion, setShowRecuperacion] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
 
-  // Change plan form
+  // Formulario de cambio de plan
   const [selectedPlanId, setSelectedPlanId] = useState<number>(0)
 
-  // Register payment form
+  // Formulario de registro de pago
   const [paymentMonto, setPaymentMonto] = useState('')
   const [paymentMetodo, setPaymentMetodo] = useState('')
   const [paymentReferencia, setPaymentReferencia] = useState('')
@@ -74,19 +94,56 @@ export function ComercioDetallePage() {
     if (!id) return
     setLoading(true)
     try {
-      const [comercioData, usuariosData, pagosData, planesData] = await Promise.all([
+      // allSettled: el fallo de una llamada no impide cargar el resto de la pantalla
+      const [comercioRes, usuariosRes, pagosRes, planesRes, cobroRes] = await Promise.allSettled([
         apiRequest<Comercio>(`/api/admin/comercios/${id}`),
         apiRequest<Usuario[]>(`/api/admin/comercios/${id}/usuarios`),
         apiRequest<Pago[]>(`/api/admin/comercios/${id}/pagos`),
         apiRequest<Plan[]>('/api/admin/planes'),
+        apiRequest<ResumenCobroDto>(`/api/admin/comercios/${id}/cobro`),
       ])
-      setComercio(comercioData)
-      setUsuarios(usuariosData)
-      setPagos(pagosData)
-      setPlanes(planesData)
-      setSelectedPlanId(comercioData.planId)
-    } catch (error) {
-      console.error('Error loading commerce detail:', error)
+
+      const fallidas: string[] = []
+
+      // El comercio es imprescindible: sin él se muestra el mensaje de error de la pantalla
+      if (comercioRes.status === 'fulfilled') {
+        setComercio(comercioRes.value)
+        setSelectedPlanId(comercioRes.value.planId)
+      } else {
+        console.error('Error loading commerce detail:', comercioRes.reason)
+        setComercio(null)
+      }
+
+      // Las demás secciones degradan a valores vacíos si su llamada falla
+      if (usuariosRes.status === 'fulfilled') {
+        setUsuarios(usuariosRes.value)
+      } else {
+        console.error('Error loading users:', usuariosRes.reason)
+        setUsuarios([])
+        fallidas.push('usuarios')
+      }
+      if (pagosRes.status === 'fulfilled') {
+        setPagos(pagosRes.value)
+      } else {
+        console.error('Error loading payments:', pagosRes.reason)
+        setPagos([])
+        fallidas.push('pagos')
+      }
+      if (planesRes.status === 'fulfilled') {
+        setPlanes(planesRes.value)
+      } else {
+        console.error('Error loading plans:', planesRes.reason)
+        setPlanes([])
+        fallidas.push('planes')
+      }
+      if (cobroRes.status === 'fulfilled') {
+        setCobro(cobroRes.value)
+      } else {
+        console.error('Error loading billing summary:', cobroRes.reason)
+        setCobro(null)
+        fallidas.push('cobro')
+      }
+      setSeccionesFallidas(fallidas)
     } finally {
       setLoading(false)
     }
@@ -162,6 +219,40 @@ export function ComercioDetallePage() {
     }
   }
 
+  const abrirLicencia = () => {
+    setLicenciaMetodo('Transferencia')
+    setLicenciaReferencia('')
+    setLicenciaError(null)
+    setShowLicencia(true)
+  }
+
+  // Registra la licencia pendiente; el monto lo fija el backend (Plan.Precio vigente)
+  const handleRegistrarLicencia = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setActionLoading(true)
+    setLicenciaError(null)
+    try {
+      await apiRequest(`/api/admin/comercios/${id}/licencia`, {
+        method: 'POST',
+        body: buildLicencia(true, licenciaMetodo, licenciaReferencia),
+      })
+      setShowLicencia(false)
+      await fetchData()
+    } catch (error) {
+      console.error('Error registering license:', error)
+      const mensaje = error instanceof Error ? error.message : ''
+      if (mensaje.includes('409')) {
+        // LICENCIA_YA_PAGADA: otro registro se adelantó; se refresca el resumen
+        setLicenciaError('La licencia de este comercio ya fue pagada.')
+        await fetchData()
+      } else {
+        setLicenciaError('No se pudo registrar la licencia. Intente nuevamente.')
+      }
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -193,7 +284,7 @@ export function ComercioDetallePage() {
 
   return (
     <div className="space-y-6">
-      {/* Back button */}
+      {/* Botón de volver */}
       <button
         onClick={() => navigate('/comercios')}
         className="text-sm text-gray-500 dark:text-dark-text/60 hover:text-gray-700 dark:hover:text-dark-text flex items-center gap-1"
@@ -201,7 +292,14 @@ export function ComercioDetallePage() {
         ← Volver a Comercios
       </button>
 
-      {/* Header */}
+      {/* Aviso de carga parcial: alguna llamada falló pero el resto se muestra */}
+      {seccionesFallidas.length > 0 && (
+        <p role="alert" className="text-sm text-amber-600 dark:text-amber-400">
+          No se pudo cargar: {seccionesFallidas.join(', ')}. Recargue la página para reintentar.
+        </p>
+      )}
+
+      {/* Encabezado */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-gray-900 dark:text-dark-text">
@@ -222,7 +320,7 @@ export function ComercioDetallePage() {
         </span>
       </div>
 
-      {/* Quick Actions */}
+      {/* Acciones rápidas */}
       <div className="flex flex-wrap gap-3">
         {comercio.activo ? (
           <Button variant="danger" onClick={() => setConfirmSuspend(true)}>
@@ -245,7 +343,56 @@ export function ComercioDetallePage() {
         </Button>
       </div>
 
-      {/* Tabs */}
+      {/* Panel Cobro: plan, licencia, suspensión, cuota y próximo corte */}
+      {cobro && (
+        <section
+          aria-label="Cobro"
+          className="bg-white dark:bg-dark-surface rounded-xl p-6 shadow-sm border border-gray-100 dark:border-dark-surface space-y-4"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-dark-text">Cobro</h3>
+            {!cobro.licenciaPagada && (
+              <Button variant="confirm" onClick={abrirLicencia}>
+                Registrar licencia
+              </Button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <InfoRow
+              label="Plan vigente"
+              value={`${cobro.planNombre} · Mensualidad $${cobro.cuotaMensual.toFixed(2)}`}
+            />
+            <InfoRow
+              label="Licencia"
+              value={
+                cobro.licenciaPagada
+                  ? `Pagada · $${cobro.licenciaMonto.toFixed(2)}${
+                      cobro.licenciaFechaPago ? ` · ${formatFechaSolo(cobro.licenciaFechaPago)}` : ''
+                    }`
+                  : `Pendiente · $${cobro.licenciaMonto.toFixed(2)}`
+              }
+            />
+            <InfoRow label="Estado del comercio" value={cobro.comercioEstado} />
+            <InfoRow label="Motivo de suspensión" value={cobro.motivoSuspension ?? '—'} />
+            <InfoRow
+              label="Cuota"
+              value={
+                cobro.cuotaEstado === null
+                  ? 'Sin suscripción'
+                  : `${cobro.cuotaEstado}${
+                      cobro.cuotaMonto !== null ? ` · $${cobro.cuotaMonto.toFixed(2)}` : ''
+                    }${cobro.cuotaEsProporcional ? ' (proporcional)' : ''}`
+              }
+            />
+            <InfoRow
+              label="Próximo corte"
+              value={cobro.proximoCorte ? formatFechaSolo(cobro.proximoCorte) : '—'}
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Pestañas */}
       <div className="border-b border-gray-200 dark:border-dark-surface">
         <nav className="flex gap-4">
           {tabs.map((tab) => (
@@ -264,7 +411,7 @@ export function ComercioDetallePage() {
         </nav>
       </div>
 
-      {/* Tab Content */}
+      {/* Contenido de la pestaña */}
       <div className="bg-white dark:bg-dark-surface rounded-xl p-6 shadow-sm border border-gray-100 dark:border-dark-surface">
         {activeTab === 'info' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -329,6 +476,7 @@ export function ComercioDetallePage() {
                 <thead>
                   <tr className="text-left text-gray-500 dark:text-dark-text/60 border-b border-gray-100 dark:border-dark-surface/50">
                     <th className="pb-3 font-medium">Fecha</th>
+                    <th className="pb-3 font-medium">Tipo</th>
                     <th className="pb-3 font-medium">Monto</th>
                     <th className="pb-3 font-medium">Método</th>
                     <th className="pb-3 font-medium">Referencia</th>
@@ -338,6 +486,18 @@ export function ComercioDetallePage() {
                   {pagos.map((p) => (
                     <tr key={p.id} className="text-gray-700 dark:text-dark-text">
                       <td className="py-3">{formatDateTime(p.fechaPago)}</td>
+                      <td className="py-3">
+                        {/* Etiqueta del tipo de pago: Licencia (pago único) o Mensualidad */}
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                            p.tipo === 'Licencia'
+                              ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'
+                              : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                          }`}
+                        >
+                          {p.tipo}
+                        </span>
+                      </td>
                       <td className="py-3 font-medium">${p.montoPagado.toFixed(2)}</td>
                       <td className="py-3">{p.metodoPago}</td>
                       <td className="py-3 text-gray-500 dark:text-dark-text/60">{p.referencia}</td>
@@ -350,7 +510,7 @@ export function ComercioDetallePage() {
         )}
       </div>
 
-      {/* Confirm Suspend Dialog */}
+      {/* Diálogo de confirmación de suspensión */}
       <ConfirmDialog
         isOpen={confirmSuspend}
         onClose={() => setConfirmSuspend(false)}
@@ -362,7 +522,7 @@ export function ComercioDetallePage() {
         loading={actionLoading}
       />
 
-      {/* Confirm Reactivate Dialog */}
+      {/* Diálogo de confirmación de reactivación */}
       <ConfirmDialog
         isOpen={confirmReactivate}
         onClose={() => setConfirmReactivate(false)}
@@ -374,7 +534,7 @@ export function ComercioDetallePage() {
         loading={actionLoading}
       />
 
-      {/* Change Plan Modal */}
+      {/* Modal de cambio de plan */}
       <Modal isOpen={showChangePlan} onClose={() => setShowChangePlan(false)} title="Cambiar Plan">
         <div className="space-y-4">
           <div>
@@ -408,7 +568,7 @@ export function ComercioDetallePage() {
         </div>
       </Modal>
 
-      {/* Register Payment Modal */}
+      {/* Modal de registro de pago */}
       <Modal
         isOpen={showRegisterPayment}
         onClose={() => setShowRegisterPayment(false)}
@@ -465,6 +625,39 @@ export function ComercioDetallePage() {
             </Button>
             <Button variant="confirm" type="submit" disabled={actionLoading}>
               {actionLoading ? 'Registrando...' : 'Registrar Pago'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal de registro de la licencia pendiente (pago único) */}
+      <Modal
+        isOpen={showLicencia}
+        onClose={() => setShowLicencia(false)}
+        title="Registrar Licencia"
+      >
+        <form onSubmit={handleRegistrarLicencia} className="space-y-4">
+          <LicenciaFields
+            registrar
+            onRegistrarChange={() => {}}
+            metodoPago={licenciaMetodo}
+            onMetodoPagoChange={setLicenciaMetodo}
+            referencia={licenciaReferencia}
+            onReferenciaChange={setLicenciaReferencia}
+            montoLicencia={cobro?.licenciaMonto}
+            disabled={actionLoading}
+          />
+          {licenciaError && (
+            <p role="alert" className="text-sm text-red-500">
+              {licenciaError}
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button variant="neutral" type="button" onClick={() => setShowLicencia(false)}>
+              Cancelar
+            </Button>
+            <Button variant="confirm" type="submit" disabled={actionLoading}>
+              {actionLoading ? 'Registrando...' : 'Registrar Licencia'}
             </Button>
           </div>
         </form>
