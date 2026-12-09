@@ -30,6 +30,12 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { PosNormalPage } from './PosNormalPage'
+// CSS de impresión real, leído como texto
+// Nota: `css: false` en vitest.config.ts anula el sufijo `?raw` (devolvería una
+// cadena vacía), por eso se lee el archivo con node:fs.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+const printCss = readFileSync(resolve(__dirname, '../styles/print.css'), 'utf-8')
 
 // Mock del módulo API (mismo patrón que PosNormalPage.test.tsx)
 vi.mock('../lib/api', () => ({
@@ -265,4 +271,42 @@ describe('Bug Condition Exploration — Ticket visible al imprimir (Property 1)'
 
     document.body.removeChild(root)
   }, 30000)
+
+  it('Caso 5 — print.css real: la regla de visibilidad por cadena de ancestros deja visible al ticket', () => {
+    // Se lee el print.css REAL (no se simula la regla defectuosa original).
+    // jsdom no evalúa @media print, así que se analiza el texto de las reglas.
+    // Se analizan solo las reglas, no los comentarios CSS.
+    const cssSinComentarios = printCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const bloque = /@media\s+print\s*\{([\s\S]*)\}\s*$/.exec(cssSinComentarios.trim())
+    expect(bloque).not.toBeNull()
+    const cuerpo = (bloque as RegExpExecArray)[1]
+
+    // Extrae declaraciones de la regla cuyo selector coincide exactamente
+    const declaraciones = (selectorRegex: RegExp): string | null => {
+      const re = /([^{}]+)\{([^{}]*)\}/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(cuerpo)) !== null) {
+        const selector = m[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()
+        if (selectorRegex.test(selector)) return m[2]
+      }
+      return null
+    }
+
+    // 1) La regla vieja (display:none sobre hijos directos de body) NO debe existir
+    expect(cuerpo).not.toMatch(/body\s*>\s*\*:not\(#ticket-print-root\)/)
+    expect(declaraciones(/^body \*$/)).toMatch(/visibility:\s*hidden/)
+
+    // 2) El ticket y sus descendientes vuelven a ser visibles
+    const visible = declaraciones(/^#ticket-print-root, #ticket-print-root \*$/)
+    expect(visible).not.toBeNull()
+    expect(visible).toMatch(/visibility:\s*visible/)
+
+    // 3) El ticket se fuerza a mostrarse como bloque
+    const raiz = declaraciones(/^#ticket-print-root$/)
+    expect(raiz).not.toBeNull()
+    expect(raiz).toMatch(/display:\s*block\s*!important/)
+
+    // 4) Ningún ancestro (#root, body) se oculta con display:none, que anularía al ticket
+    expect(cuerpo).not.toMatch(/display:\s*none/)
+  })
 })
