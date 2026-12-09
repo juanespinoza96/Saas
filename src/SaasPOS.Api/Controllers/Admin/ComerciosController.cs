@@ -64,6 +64,17 @@ public class ComerciosController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CreateComercioRequest request)
     {
+        // Valida el método de pago de la licencia antes de abrir la transacción,
+        // para que un valor inválido no deje nada persistido. Se guarda el valor canónico.
+        if (request.Licencia is not null)
+        {
+            var errorMetodo = ValidarMetodoPago(request.Licencia.MetodoPago, out var metodoCanonico);
+            if (errorMetodo is not null)
+                return errorMetodo;
+
+            request = request with { Licencia = request.Licencia with { MetodoPago = metodoCanonico } };
+        }
+
         // Valida la unicidad del RUC (Req 2.2)
         var rucExists = await _db.Comercios
             .IgnoreQueryFilters()
@@ -408,6 +419,16 @@ public class ComerciosController : ControllerBase
     [HttpPost("{id:int}/pagos")]
     public async Task<IActionResult> RegistrarPago(int id, [FromBody] PagoDto request)
     {
+        if (request is null)
+            return BadRequest(new { error = "El método de pago es obligatorio.", code = "METODO_PAGO_REQUERIDO" });
+
+        // Valida el método de pago y guarda siempre el valor canónico
+        var errorMetodo = ValidarMetodoPago(request.MetodoPago, out var metodoCanonico);
+        if (errorMetodo is not null)
+            return errorMetodo;
+
+        request = request with { MetodoPago = metodoCanonico };
+
         bool success;
         try
         {
@@ -437,8 +458,12 @@ public class ComerciosController : ControllerBase
     [HttpPost("{id:int}/licencia")]
     public async Task<IActionResult> RegistrarLicencia(int id, [FromBody] LicenciaPagoRequest request)
     {
-        if (request is null || string.IsNullOrWhiteSpace(request.MetodoPago))
+        if (request is null)
             return BadRequest(new { error = "El método de pago es obligatorio.", code = "METODO_PAGO_REQUERIDO" });
+
+        var errorMetodo = ValidarMetodoPago(request.MetodoPago, out var metodoCanonico);
+        if (errorMetodo is not null)
+            return errorMetodo;
 
         var existe = await _db.Comercios
             .IgnoreQueryFilters()
@@ -452,7 +477,7 @@ public class ComerciosController : ControllerBase
         {
             pago = await _billingService.RegistrarLicenciaAsync(
                 id,
-                request.MetodoPago,
+                metodoCanonico,
                 request.Referencia,
                 // Siempre hay un SuperAdmin autenticado (política SuperAdminOnly)
                 GetUsuarioId() ?? 0);
@@ -492,6 +517,30 @@ public class ComerciosController : ControllerBase
             return NotFound(new { error = "Comercio no encontrado.", code = "COMERCIO_NOT_FOUND" });
 
         return Ok(resumen);
+    }
+
+    /// <summary>
+    /// Valida el método de pago contra la lista cerrada. Devuelve null si es válido
+    /// (con el valor canónico en <paramref name="canonico"/>) o la respuesta 400 correspondiente.
+    /// </summary>
+    private IActionResult? ValidarMetodoPago(string? metodoPago, out string canonico)
+    {
+        if (string.IsNullOrWhiteSpace(metodoPago))
+        {
+            canonico = string.Empty;
+            return BadRequest(new { error = "El método de pago es obligatorio.", code = "METODO_PAGO_REQUERIDO" });
+        }
+
+        if (!MetodosPago.TryNormalizar(metodoPago, out canonico))
+        {
+            return BadRequest(new
+            {
+                error = $"Método de pago inválido. Valores admitidos: {string.Join(", ", MetodosPago.Todos)}.",
+                code = "METODO_PAGO_INVALIDO"
+            });
+        }
+
+        return null;
     }
 
     private IActionResult LicenciaYaPagada() =>

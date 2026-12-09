@@ -131,7 +131,8 @@ public class CobroLicenciaEndpointsTests : IntegrationTestBase
     public async Task Alta_SiFallaLaLicencia_NoPersisteNadaDelComercio()
     {
         var ruc = NuevoRuc();
-        // Método de pago de 101 caracteres: excede el varchar(100) y hace fallar el guardado de la licencia
+        // Método de pago de 101 caracteres: no pertenece a la lista cerrada de MetodosPago,
+        // se rechaza con 400 antes de abrir la transacción del alta
         var request = new
         {
             ruc,
@@ -142,9 +143,11 @@ public class CobroLicenciaEndpointsTests : IntegrationTestBase
 
         var response = await Client.PostAsJsonAsync("/api/admin/comercios", request);
 
-        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var cuerpo = await response.Content.ReadAsStringAsync();
+        Assert.Contains("METODO_PAGO_INVALIDO", cuerpo);
 
-        // El rollback deja la base sin comercio, configuración, suscripción ni pagos de ese RUC
+        // La validación previa deja la base sin comercio, configuración, suscripción ni pagos de ese RUC
         await using var db = CreateDbContext();
         Assert.False(await db.Comercios.IgnoreQueryFilters().AnyAsync(c => c.Ruc == ruc));
         // Solo existen el comercio del sistema (SuperAdmin) y su sucursal: ninguna suscripción ni pago
@@ -238,6 +241,219 @@ public class CobroLicenciaEndpointsTests : IntegrationTestBase
         Assert.Equal(1, despues.PlanId);
         Assert.Equal(suscripcion.MontoCuota, despues.MontoCuota);
         Assert.Equal(0, await db.PagosComercio.IgnoreQueryFilters().CountAsync(p => p.ComercioId == comercio.Id));
+    }
+
+    // ───────────────────── Método de pago: lista cerrada (tarea 9.5) ─────────────────────
+
+    [DockerAvailableFact]
+    public async Task Alta_ConMetodoPagoInvalido_Devuelve400YNoPersisteNada()
+    {
+        var ruc = NuevoRuc();
+        var response = await Client.PostAsJsonAsync("/api/admin/comercios", new
+        {
+            ruc,
+            razonSocial = "Método Inválido SA",
+            planId = 1,
+            licencia = new { metodoPago = "Bitcoin" }
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_INVALIDO", body.GetProperty("code").GetString());
+
+        // Ni comercio, ni suscripción, ni pago
+        await using var db = CreateDbContext();
+        Assert.False(await db.Comercios.IgnoreQueryFilters().AnyAsync(c => c.Ruc == ruc));
+        Assert.Equal(0, await db.Suscripciones.IgnoreQueryFilters().CountAsync());
+        Assert.Equal(0, await db.PagosComercio.IgnoreQueryFilters().CountAsync());
+    }
+
+    [DockerAvailableFact]
+    public async Task Alta_ConMetodoPagoEnMinusculas_GuardaElValorCanonico()
+    {
+        var ruc = NuevoRuc();
+        var response = await Client.PostAsJsonAsync("/api/admin/comercios", new
+        {
+            ruc,
+            razonSocial = "Minúsculas SA",
+            planId = 1,
+            licencia = new { metodoPago = "transferencia" }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        await using var db = CreateDbContext();
+        var comercio = await db.Comercios.IgnoreQueryFilters().SingleAsync(c => c.Ruc == ruc);
+        var pago = await db.PagosComercio.IgnoreQueryFilters().SingleAsync(p => p.ComercioId == comercio.Id);
+        Assert.Equal("Transferencia", pago.MetodoPago);
+    }
+
+    [DockerAvailableFact]
+    public async Task Alta_ConMetodoPagoVacio_DevuelveMetodoPagoRequeridoYNoPersisteNada()
+    {
+        var ruc = NuevoRuc();
+        var response = await Client.PostAsJsonAsync("/api/admin/comercios", new
+        {
+            ruc,
+            razonSocial = "Vacío SA",
+            planId = 1,
+            licencia = new { metodoPago = "" }
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_REQUERIDO", body.GetProperty("code").GetString());
+
+        await using var db = CreateDbContext();
+        Assert.False(await db.Comercios.IgnoreQueryFilters().AnyAsync(c => c.Ruc == ruc));
+    }
+
+    [DockerAvailableFact]
+    public async Task Convertir_ConMetodoPagoInvalido_Devuelve400YElTrialSigueIntacto()
+    {
+        var (comercio, suscripcion) = await CrearComercioConSuscripcionAsync("Trial", planId: 1, montoCuota: 0m);
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/trials/{suscripcion.Id}/convertir",
+            new { planId = 2, licencia = new { metodoPago = "Bitcoin" } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_INVALIDO", body.GetProperty("code").GetString());
+
+        await using var db = CreateDbContext();
+        var despues = await db.Suscripciones.IgnoreQueryFilters().SingleAsync(s => s.Id == suscripcion.Id);
+        Assert.Equal("Trial", despues.Estado);
+        Assert.Equal(1, despues.PlanId);
+        Assert.Equal(0, await db.PagosComercio.IgnoreQueryFilters().CountAsync(p => p.ComercioId == comercio.Id));
+    }
+
+    [DockerAvailableFact]
+    public async Task Convertir_ConMetodoPagoEnMinusculas_GuardaElValorCanonico()
+    {
+        var (comercio, suscripcion) = await CrearComercioConSuscripcionAsync("Trial", planId: 1, montoCuota: 0m);
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/trials/{suscripcion.Id}/convertir",
+            new { planId = 2, licencia = new { metodoPago = "transferencia" } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        await using var db = CreateDbContext();
+        var licencia = await db.PagosComercio.IgnoreQueryFilters()
+            .SingleAsync(p => p.ComercioId == comercio.Id && p.Tipo == TiposPago.Licencia);
+        Assert.Equal("Transferencia", licencia.MetodoPago);
+    }
+
+    [DockerAvailableFact]
+    public async Task Convertir_ConMetodoPagoVacio_DevuelveMetodoPagoRequerido()
+    {
+        var (comercio, suscripcion) = await CrearComercioConSuscripcionAsync("Trial", planId: 1, montoCuota: 0m);
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/trials/{suscripcion.Id}/convertir",
+            new { planId = 2, licencia = new { metodoPago = "  " } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_REQUERIDO", body.GetProperty("code").GetString());
+
+        await using var db = CreateDbContext();
+        Assert.Equal("Trial", (await db.Suscripciones.IgnoreQueryFilters().SingleAsync(s => s.Id == suscripcion.Id)).Estado);
+        Assert.Equal(0, await db.PagosComercio.IgnoreQueryFilters().CountAsync(p => p.ComercioId == comercio.Id));
+    }
+
+    [DockerAvailableFact]
+    public async Task RegistrarPago_ConMetodoPagoInvalido_Devuelve400SinPagoNiCambios()
+    {
+        var (comercio, suscripcion) = await CrearComercioConSuscripcionAsync("Activa");
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/comercios/{comercio.Id}/pagos",
+            new { montoPagado = 50m, metodoPago = "Bitcoin", referencia = (string?)null, registradoPor = 999 });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_INVALIDO", body.GetProperty("code").GetString());
+
+        await using var db = CreateDbContext();
+        Assert.Equal(0, await db.PagosComercio.IgnoreQueryFilters().CountAsync(p => p.ComercioId == comercio.Id));
+        var despues = await db.Suscripciones.IgnoreQueryFilters().SingleAsync(s => s.Id == suscripcion.Id);
+        Assert.Equal(suscripcion.FechaProximoCorte, despues.FechaProximoCorte);
+        Assert.Equal(suscripcion.Estado, despues.Estado);
+    }
+
+    [DockerAvailableFact]
+    public async Task RegistrarPago_ConMetodoPagoEnMinusculas_GuardaElValorCanonico()
+    {
+        var (comercio, _) = await CrearComercioConSuscripcionAsync("Activa");
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/comercios/{comercio.Id}/pagos",
+            new { montoPagado = 50m, metodoPago = "transferencia", referencia = (string?)null, registradoPor = 999 });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        await using var db = CreateDbContext();
+        var pago = await db.PagosComercio.IgnoreQueryFilters().SingleAsync(p => p.ComercioId == comercio.Id);
+        Assert.Equal("Transferencia", pago.MetodoPago);
+    }
+
+    [DockerAvailableFact]
+    public async Task RegistrarPago_ConMetodoPagoVacio_DevuelveMetodoPagoRequerido()
+    {
+        var (comercio, _) = await CrearComercioConSuscripcionAsync("Activa");
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/comercios/{comercio.Id}/pagos",
+            new { montoPagado = 50m, metodoPago = "", referencia = (string?)null, registradoPor = 999 });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_REQUERIDO", body.GetProperty("code").GetString());
+
+        await using var db = CreateDbContext();
+        Assert.Equal(0, await db.PagosComercio.IgnoreQueryFilters().CountAsync(p => p.ComercioId == comercio.Id));
+    }
+
+    [DockerAvailableFact]
+    public async Task Licencia_ConMetodoPagoInvalido_Devuelve400SinPago()
+    {
+        var (comercio, _) = await CrearComercioConSuscripcionAsync("Activa");
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/comercios/{comercio.Id}/licencia",
+            new { metodoPago = "Bitcoin" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_INVALIDO", body.GetProperty("code").GetString());
+
+        await using var db = CreateDbContext();
+        Assert.Equal(0, await db.PagosComercio.IgnoreQueryFilters().CountAsync(p => p.ComercioId == comercio.Id));
+    }
+
+    [DockerAvailableFact]
+    public async Task Licencia_ConMetodoPagoEnMinusculas_GuardaElValorCanonico()
+    {
+        var (comercio, _) = await CrearComercioConSuscripcionAsync("Activa");
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/comercios/{comercio.Id}/licencia",
+            new { metodoPago = "transferencia" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Transferencia", body.GetProperty("metodoPago").GetString());
+
+        await using var db = CreateDbContext();
+        var pago = await db.PagosComercio.IgnoreQueryFilters().SingleAsync(p => p.ComercioId == comercio.Id);
+        Assert.Equal("Transferencia", pago.MetodoPago);
+    }
+
+    [DockerAvailableFact]
+    public async Task Licencia_ConMetodoPagoVacio_DevuelveMetodoPagoRequerido()
+    {
+        var (comercio, _) = await CrearComercioConSuscripcionAsync("Activa");
+
+        var response = await Client.PostAsJsonAsync($"/api/admin/comercios/{comercio.Id}/licencia",
+            new { metodoPago = "" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("METODO_PAGO_REQUERIDO", body.GetProperty("code").GetString());
     }
 
     // ───────────────────────── Resumen de cobro ─────────────────────────

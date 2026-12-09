@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
+using SaasPOS.Domain;
 
 namespace SaasPOS.Api.Controllers.Admin;
 
@@ -71,8 +72,23 @@ public class TrialsController : ControllerBase
         var superAdminId = GetUsuarioId();
 
         // Si se envía la licencia, el método de pago es obligatorio
-        if (request?.Licencia is not null && string.IsNullOrWhiteSpace(request.Licencia.MetodoPago))
-            return BadRequest(new { error = "El método de pago es obligatorio.", code = "METODO_PAGO_REQUERIDO" });
+        if (request?.Licencia is not null)
+        {
+            if (string.IsNullOrWhiteSpace(request.Licencia.MetodoPago))
+                return BadRequest(new { error = "El método de pago es obligatorio.", code = "METODO_PAGO_REQUERIDO" });
+
+            // Valida contra la lista cerrada y guarda siempre el valor canónico
+            if (!MetodosPago.TryNormalizar(request.Licencia.MetodoPago, out var metodoCanonico))
+            {
+                return BadRequest(new
+                {
+                    error = $"Método de pago inválido. Valores admitidos: {string.Join(", ", MetodosPago.Todos)}.",
+                    code = "METODO_PAGO_INVALIDO"
+                });
+            }
+
+            request = request with { Licencia = request.Licencia with { MetodoPago = metodoCanonico } };
+        }
 
         try
         {
