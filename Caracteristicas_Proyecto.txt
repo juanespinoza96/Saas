@@ -25,8 +25,7 @@ La arquitectura se divide en:
 ------------------------------------------------------------------------------
 
 Cada comercio tiene un plan contratado que limita qué puede hacer. Cada plan
-tiene dos cobros distintos (valores acordados por el dueño; la mensualidad se
-implementa en la spec cobro-licencia-mensualidad-y-suspension):
+tiene dos cobros distintos (valores acordados por el dueño):
   • Licencia del software (pago único por cliente, no se prorratea):
     Básico $350, Intermedio $750, Empresarial $1200.
   • Mensualidad (corte el día 3; solo esta se prorratea en el primer ciclo):
@@ -207,18 +206,42 @@ venta cuando el stock resultante sería menor a cero.
 3.1 Billing Service — Procesamiento diario de cortes
 ------------------------------------------------------------------------------
 
-Ejecuta a las 00:00 cada día. Revisa todas las suscripciones activas y aplica:
+Ejecuta a las 00:00 cada día. Primero procesa las pruebas gratuitas (a los 15
+días el comercio pasa a "Trial_Expirado" y se suspende con motivo
+"TrialExpirado"; avisos con 5 y 2 días restantes). Luego revisa las
+suscripciones de pago y aplica:
 
   • 7 días antes del corte → Crea notificación "Por vencer" + encola correo 
     al Gerente
   • Día del corte sin pago registrado → Crea notificación de mora + encola correo
-  • 3 días después del corte sin pago → Suspensión automática del comercio 
-    (invalida todas las sesiones activas)
+  • 3 días después del corte sin pago → Suspensión automática del comercio
+    con motivo "Mora" (invalida todas las sesiones activas). Un pago de la
+    mensualidad lo reactiva solo si el motivo es "Mora". La suspensión manual
+    del SuperAdmin ("Administrativa") y la de fin de prueba ("TrialExpirado")
+    no se levantan con un pago.
 
-Al contratar un plan fuera del día de corte (día 3), calcula una cuota 
-proporcional:
+Al contratar un plan fuera del día de corte (día 3), calcula una cuota
+proporcional de la mensualidad (la licencia nunca se prorratea):
 
-  cuota = (precioPlan / díasTotalesMes) × díasRestantesHastaDía3
+  cuota = (mensualidadPlan / díasDelMesDeInicio) × díasHastaElProximoDía3
+
+  (redondeada a 2 decimales; si el inicio es un día 3 se cobra la mensualidad
+  completa). Ejemplo, inicio el 25-nov (30 días): Básico 13.33, Intermedio
+  53.33, Empresarial 112.00.
+
+Reglas de cobro relacionadas:
+
+  • Licencia: pago único por cliente. Se registra en el alta manual o al
+    convertir un trial. Una licencia pendiente no bloquea ni suspende.
+  • Pago sobre un trial: se rechaza (409 TRIAL_REQUIERE_CONVERSION). Primero
+    hay que convertir el trial a plan de pago; la conversión cobra la
+    mensualidad proporcional desde el fin real del trial hasta el siguiente
+    día 3.
+  • Cambio de plan: sincroniza el comercio y la suscripción sin cobro, también
+    durante un trial. Los límites del plan nuevo rigen de inmediato y la
+    mensualidad nueva desde el siguiente corte. El cobro del cambio (diferencia
+    de licencia, licencia completa, cargo de gestión de 50 por bajada) está
+    diferido (backlog B-15).
 
 
 3.2 Email Service — Cola de correos asíncrona
