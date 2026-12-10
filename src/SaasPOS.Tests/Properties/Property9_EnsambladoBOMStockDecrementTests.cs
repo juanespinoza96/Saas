@@ -1,75 +1,37 @@
 ﻿using FsCheck;
 using FsCheck.Xunit;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
 using SaasPOS.Infrastructure.Services;
+using SaasPOS.Tests.Integration;
 
 namespace SaasPOS.Tests.Properties;
 
 /// <summary>
 /// Property-based tests for Ensamblado BOM-based stock decrement invariant.
+/// Se ejecutan sobre PostgreSQL real (PostgresFixture, colección "Postgres").
 /// **Validates: Requirements 7.3, 10.4**
 /// </summary>
+[Collection("Postgres")]
 public class Property9_EnsambladoBOMStockDecrementTests
 {
-    private const int ComercioId = 1;
-    private const int SucursalId = 1;
     private const decimal InitialStock = 10000m;
 
-    private static (AppDbContext db, StockService service) CreateServiceWithContext()
+    private readonly PostgresFixture _fixture;
+
+    public Property9_EnsambladoBOMStockDecrementTests(PostgresFixture fixture)
     {
-        var tenantContextMock = new Mock<ITenantContext>();
-        tenantContextMock.Setup(t => t.IsSuperAdmin).Returns(true);
-        tenantContextMock.Setup(t => t.ComercioId).Returns(ComercioId);
+        _fixture = fixture;
+    }
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
-            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-
-        var dbContext = new AppDbContext(options, tenantContextMock.Object);
-
-        // Seed base entities
-        dbContext.Planes.Add(new Plan
-        {
-            Id = 1,
-            Nombre = "Básico",
-            Precio = 10m,
-            LimiteUsuarios = 5,
-            LimiteAtributos = 10
-        });
-
-        dbContext.Comercios.Add(new Comercio
-        {
-            Id = ComercioId,
-            Ruc = "1234567890001",
-            RazonSocial = "Test Comercio",
-            PlanId = 1,
-            FechaRegistro = DateTime.UtcNow
-        });
-
-        dbContext.ConfiguracionesSucursal.Add(new ConfiguracionSucursal
-        {
-            SucursalId = SucursalId,
-            PermiteVentaEnNegativo = true,
-            EsBarEscolar = false,
-            MostrarBotonCliente = false,
-            ImpresionAutomaticaTicket = false
-        });
-
-        dbContext.Sucursales.Add(new Sucursal
-        {
-            Id = SucursalId,
-            ComercioId = ComercioId,
-            Nombre = "Sucursal Principal"
-        });
-
-        dbContext.SaveChanges();
+    private (AppDbContext db, StockService service, StockPgHarness.Escenario esc) CreateServiceWithContext()
+    {
+        // Comercio, sucursal y plan con Ids únicos por iteración
+        var (dbContext, esc) = StockPgHarness.Sembrar(_fixture, permiteNegativo: true);
 
         var notificationServiceMock = new Mock<INotificationService>();
         var loggerMock = new Mock<ILogger<StockService>>();
@@ -77,7 +39,7 @@ public class Property9_EnsambladoBOMStockDecrementTests
 
         var service = new StockService(dbContext, notificationServiceMock.Object, auditServiceMock.Object, loggerMock.Object);
 
-        return (dbContext, service);
+        return (dbContext, service, esc);
     }
 
     /// <summary>
@@ -95,7 +57,9 @@ public class Property9_EnsambladoBOMStockDecrementTests
         var cantidadVendida = (decimal)((cantidadVendidaRaw.Get % 20) + 1); // 1–20
         var numIngredientes = (numIngredientesRaw.Get % 5) + 1; // 1–5
 
-        var (db, service) = CreateServiceWithContext();
+        var (db, service, esc) = CreateServiceWithContext();
+        var ComercioId = esc.ComercioId;
+        var SucursalId = esc.SucursalId;
         using (db)
         {
             // Create Ensamblado product
