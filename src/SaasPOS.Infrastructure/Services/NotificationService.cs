@@ -17,7 +17,7 @@ public class NotificationService : INotificationService
     }
 
     /// <summary>
-    /// Req 14.1: Creates a low-stock notification when CantidadFisica falls below StockMinimo.
+    /// Req 14.1: Crea una notificación de stock bajo cuando CantidadFisica cae por debajo de StockMinimo.
     /// </summary>
     public async Task CrearNotificacionStockBajoAsync(
         int comercioId, int sucursalId, int productoId, decimal cantidadActual)
@@ -40,10 +40,13 @@ public class NotificationService : INotificationService
             FechaEmision = DateTime.UtcNow
         };
 
+        // No abre transacción propia: cuando se invoca desde una venta, este SaveChanges y el del
+        // correo participan en la Transaccion_Venta abierta por el controlador (mismo DbContext
+        // Scoped), así que la notificación y el correo se revierten junto con la venta (P7).
         _dbContext.Notificaciones.Add(notificacion);
         await _dbContext.SaveChangesAsync();
 
-        // Req 14.5: Also enqueue email to Gerente for low-stock notification
+        // Req 14.5: También encola un correo al Gerente por la notificación de stock bajo
         var gerenteEmail = await _dbContext.Usuarios
             .IgnoreQueryFilters()
             .Where(u => u.ComercioId == comercioId && u.Rol == "Gerente" && u.Activo)
@@ -61,7 +64,7 @@ public class NotificationService : INotificationService
     }
 
     /// <summary>
-    /// Creates a notification for upcoming payment due date.
+    /// Crea una notificación por fecha de pago próxima a vencer.
     /// </summary>
     public async Task CrearNotificacionPagoProximoAsync(int comercioId, decimal montoCuota, DateTime fechaCorte)
     {
@@ -82,7 +85,7 @@ public class NotificationService : INotificationService
     }
 
     /// <summary>
-    /// Creates a notification for overdue payment (mora).
+    /// Crea una notificación por pago vencido (mora).
     /// </summary>
     public async Task CrearNotificacionMoraAsync(int comercioId)
     {
@@ -103,8 +106,8 @@ public class NotificationService : INotificationService
     }
 
     /// <summary>
-    /// Req 14.2: Returns all unread notifications for a commerce.
-    /// The EF Core global query filter on ComercioId provides base tenant isolation.
+    /// Req 14.2: Devuelve todas las notificaciones no leídas de un comercio.
+    /// El filtro global de consulta de EF Core sobre ComercioId aporta el aislamiento base entre tenants.
     /// </summary>
     public async Task<List<Notificacion>> GetNotificacionesPendientesAsync(int comercioId)
     {
@@ -116,7 +119,7 @@ public class NotificationService : INotificationService
     }
 
     /// <summary>
-    /// Req 14.3, 14.4: Marks a notification as read, verifying ComercioId for cross-tenant isolation.
+    /// Req 14.3, 14.4: Marca una notificación como leída, verificando ComercioId para el aislamiento entre tenants.
     /// </summary>
     public async Task MarcarLeidaAsync(int notificacionId, int comercioId)
     {
