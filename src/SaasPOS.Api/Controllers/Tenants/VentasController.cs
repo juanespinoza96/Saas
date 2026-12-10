@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -46,14 +46,14 @@ public class VentasController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/tenants/ventas — Register a new sale (POS normal flow).
-    /// Req 9.1: Exclude Insumo products from selection.
-    /// Req 9.2: Create Venta + DetalleVentas records.
-    /// Req 9.3: Generate Ticket Interno without SRI validation.
-    /// Req 9.4: Respect MostrarBotonCliente for optional ClienteId.
-    /// Req 9.5: Respect ImpresionAutomaticaTicket flag.
-    /// Req 9.6: Total = sum(Cantidad × PrecioRealCobrado) with volume pricing.
-    /// Req 9.7: Audit trail for the sale.
+    /// POST /api/tenants/ventas — Registra una nueva venta (flujo normal del POS).
+    /// Req 9.1: Excluir productos Insumo de la selección.
+    /// Req 9.2: Crear registros Venta + DetalleVentas.
+    /// Req 9.3: Generar Ticket Interno sin validación SRI.
+    /// Req 9.4: Respetar MostrarBotonCliente para ClienteId opcional.
+    /// Req 9.5: Respetar el indicador ImpresionAutomaticaTicket.
+    /// Req 9.6: Total = suma(Cantidad × PrecioRealCobrado) con precios por volumen.
+    /// Req 9.7: Bitácora de auditoría de la venta.
     /// </summary>
     [HttpPost]
     [Authorize(Policy = "CanSell")]
@@ -62,11 +62,11 @@ public class VentasController : ControllerBase
         var comercioId = GetComercioId();
         var usuarioId = GetUsuarioId();
 
-        // ── Validate request ─────────────────────────────────────────────────
+        // ── Validar la solicitud ─────────────────────────────────────────────
         if (request.Lineas is null || request.Lineas.Count == 0)
             return BadRequest(new { error = "La venta debe contener al menos una línea.", code = "VENTA_EMPTY" });
 
-        // Validate TipoComprobante — normalizar valores legacy y validar contra configuración del comercio
+        // Validar TipoComprobante — normalizar valores legacy y validar contra configuración del comercio
         var tipoComprobanteRaw = request.TipoComprobante ?? "Ticket Digital";
         var tipoComprobante = _comprobantesConfigService.NormalizarTipoComprobante(tipoComprobanteRaw);
 
@@ -75,40 +75,40 @@ public class VentasController : ControllerBase
         if (!tipoHabilitado)
             return BadRequest(new { error = $"El tipo de comprobante '{tipoComprobante}' no está habilitado para este comercio.", code = "TIPO_COMPROBANTE_NO_HABILITADO" });
 
-        // ── Validate MetodoPago (Req 22.1, 22.2) ────────────────────────────
+        // ── Validar MetodoPago (Req 22.1, 22.2) ─────────────────────────────
         var metodoPago = request.MetodoPago ?? "Efectivo";
         var metodosValidos = new[] { "Efectivo", "TarjetaCredito", "TarjetaDebito", "Transferencia" };
         if (!metodosValidos.Contains(metodoPago))
             return BadRequest(new { error = "MetodoPago inválido. Valores permitidos: Efectivo, TarjetaCredito, TarjetaDebito, Transferencia.", code = "INVALID_METODO_PAGO" });
 
-        // ── Validate CuotasMeses (Req 22.5, 22.6) ───────────────────────────
+        // ── Validar CuotasMeses (Req 22.5, 22.6) ────────────────────────────
         var cuotasMeses = request.CuotasMeses;
         var cuotasPermitidas = new[] { 0, 3, 6, 9, 12, 18 };
         if (!cuotasPermitidas.Contains(cuotasMeses))
             return BadRequest(new { error = "CuotasMeses inválido. Valores permitidos: 0, 3, 6, 9, 12, 18.", code = "INVALID_CUOTAS" });
 
-        // Req 22.5: Deferred payments only allowed with TarjetaCredito
+        // Req 22.5: Los pagos diferidos solo se permiten con TarjetaCredito
         if (cuotasMeses > 0 && metodoPago != "TarjetaCredito")
             return BadRequest(new { error = "Los pagos diferidos (cuotas) solo están disponibles con Tarjeta de Crédito.", code = "CUOTAS_ONLY_CREDIT_CARD" });
 
-        // ── Validate ReferenciaTransaccion (Req 22.8) ────────────────────────
-        // ReferenciaTransaccion is optional but only relevant for card/transfer payments
+        // ── Validar ReferenciaTransaccion (Req 22.8) ────────────────────────
+        // ReferenciaTransaccion es opcional, pero solo relevante para pagos con tarjeta/transferencia
         if (!string.IsNullOrWhiteSpace(request.ReferenciaTransaccion)
             && metodoPago == "Efectivo")
             return BadRequest(new { error = "ReferenciaTransaccion no aplica para pagos en efectivo.", code = "REFERENCIA_NOT_APPLICABLE" });
 
-        // ── Validate sucursal belongs to the tenant ──────────────────────────
+        // ── Validar que la sucursal pertenece al tenant ─────────────────────
         var sucursalExists = await _db.Sucursales
             .AnyAsync(s => s.Id == request.SucursalId && s.ComercioId == comercioId);
 
         if (!sucursalExists)
             return BadRequest(new { error = "La sucursal no pertenece al comercio.", code = "INVALID_SUCURSAL" });
 
-        // ── Load ConfiguracionesSucursal (fuente de verdad para toggles de sucursal) ──
+        // ── Cargar ConfiguracionesSucursal (fuente de verdad para toggles de sucursal) ──
         var configSucursal = await _db.ConfiguracionesSucursal
             .FirstOrDefaultAsync(cs => cs.SucursalId == request.SucursalId);
 
-        // Req 9.4: Validate ClienteId only if MostrarBotonCliente is true and ClienteId is provided
+        // Req 9.4: Validar ClienteId solo si MostrarBotonCliente es true y se envió ClienteId
         if (request.ClienteId.HasValue)
         {
             if (configSucursal?.MostrarBotonCliente != true)
@@ -121,7 +121,7 @@ public class VentasController : ControllerBase
                 return BadRequest(new { error = "El cliente no existe o no pertenece al comercio.", code = "INVALID_CLIENTE" });
         }
 
-        // ── Load and validate products ───────────────────────────────────────
+        // ── Cargar y validar productos ───────────────────────────────────────
         var productoIds = request.Lineas.Select(l => l.ProductoId).Distinct().ToList();
 
         var productos = await _db.Productos
@@ -129,7 +129,7 @@ public class VentasController : ControllerBase
             .Include(p => p.PreciosVolumen)
             .ToListAsync();
 
-        // Check all products exist and belong to tenant
+        // Verificar que todos los productos existen y pertenecen al tenant
         var productosDict = productos.ToDictionary(p => p.Id);
         foreach (var productoId in productoIds)
         {
@@ -137,12 +137,12 @@ public class VentasController : ControllerBase
                 return BadRequest(new { error = $"Producto con Id {productoId} no encontrado.", code = "PRODUCTO_NOT_FOUND" });
         }
 
-        // Req 9.1: Exclude Insumo products
+        // Req 9.1: Excluir productos Insumo
         var insumos = productos.Where(p => p.TipoArticulo == "Insumo").ToList();
         if (insumos.Count > 0)
             return BadRequest(new { error = $"Los productos de tipo Insumo no pueden ser vendidos directamente: {string.Join(", ", insumos.Select(i => i.Nombre))}.", code = "INSUMO_NOT_SELLABLE" });
 
-        // ── Validate PrecioRealCobrado: positivity and precision (Req 2.4, 2.5) ──
+        // ── Validar PrecioRealCobrado: positividad y precisión (Req 2.4, 2.5) ──
         foreach (var linea in request.Lineas)
         {
             if (linea.PrecioRealCobrado.HasValue)
@@ -155,12 +155,12 @@ public class VentasController : ControllerBase
             }
         }
 
-        // ── Validate toggle/bar escolar para precios negociados (Req 3.1–3.5) ──
+        // ── Validar toggle/bar escolar para precios negociados (Req 3.1–3.5) ──
         var tieneLineasNegociadas = request.Lineas.Any(l => l.PrecioRealCobrado.HasValue);
 
         if (tieneLineasNegociadas)
         {
-            // EsBarEscolar has priority over toggle
+            // EsBarEscolar tiene prioridad sobre el toggle
             if (configSucursal?.EsBarEscolar == true)
                 return BadRequest(new { error = "La sucursal no permite precios negociados. Active el toggle PermitePrecioNegociado en la configuración.", code = "PRECIO_NEGOCIADO_NOT_ALLOWED" });
 
@@ -168,7 +168,7 @@ public class VentasController : ControllerBase
                 return BadRequest(new { error = "La sucursal no permite precios negociados. Active el toggle PermitePrecioNegociado en la configuración.", code = "PRECIO_NEGOCIADO_NOT_ALLOWED" });
         }
 
-        // ── Validate precio mínimo (Req 4.1–4.6) ────────────────────────────
+        // ── Validar precio mínimo (Req 4.1–4.6) ─────────────────────────────
         foreach (var linea in request.Lineas)
         {
             if (linea.PrecioRealCobrado.HasValue)
@@ -179,7 +179,7 @@ public class VentasController : ControllerBase
             }
         }
 
-        // ── Calculate prices and build detail lines ──────────────────────────
+        // ── Calcular precios y construir líneas de detalle ──────────────────
         var detalles = new List<DetalleVenta>();
 
         foreach (var linea in request.Lineas)
@@ -189,7 +189,7 @@ public class VentasController : ControllerBase
 
             var producto = productosDict[linea.ProductoId];
 
-            // Req 9.6: Apply volume pricing using PricingHelper
+            // Req 9.6: Aplicar precios por volumen con PricingHelper
             var reglasVolumen = producto.PreciosVolumen
                 .Select(pv => (pv.CantidadMinima, pv.PrecioEspecial))
                 .ToList();
@@ -199,7 +199,7 @@ public class VentasController : ControllerBase
                 linea.Cantidad,
                 reglasVolumen);
 
-            // Req 2.2, 2.3: Use PrecioRealCobrado if provided, otherwise use calculated price
+            // Req 2.2, 2.3: Usar PrecioRealCobrado si se envió; de lo contrario, el precio calculado
             var precioEfectivo = linea.PrecioRealCobrado ?? precioCalculado;
 
             detalles.Add(new DetalleVenta
@@ -210,10 +210,14 @@ public class VentasController : ControllerBase
             });
         }
 
-        // Req 9.6: Total = sum(Cantidad × PrecioRealCobrado)
+        // Req 9.6: Total = suma(Cantidad × PrecioRealCobrado)
         var total = detalles.Sum(d => d.Cantidad * d.PrecioRealCobrado);
 
-        // ── Decrement stock for each line item ───────────────────────────────
+        // ── Transaccion_Venta: descuento de stock, cabecera, detalles y bitácora ──
+        // Si se sale sin CommitAsync (STOCK_ERROR o excepción), el dispose revierte todo.
+        await using var tx = await _db.Database.BeginTransactionAsync();
+
+        // ── Descontar stock por cada línea de detalle ───────────────────────
         foreach (var detalle in detalles)
         {
             var producto = productosDict[detalle.ProductoId];
@@ -237,8 +241,8 @@ public class VentasController : ControllerBase
                 return Conflict(new { error = $"Error de stock para producto '{producto.Nombre}': {stockResult.Error}", code = "STOCK_ERROR" });
         }
 
-        // ── Create Venta record ──────────────────────────────────────────────
-        // Req 22.6: Calculate ValorCuota when CuotasMeses > 0
+        // ── Crear registro Venta ─────────────────────────────────────────────
+        // Req 22.6: Calcular ValorCuota cuando CuotasMeses > 0
         decimal? valorCuota = cuotasMeses > 0
             ? Math.Round(total / cuotasMeses, 2)
             : null;
@@ -262,11 +266,11 @@ public class VentasController : ControllerBase
         _db.Ventas.Add(venta);
         await _db.SaveChangesAsync();
 
-        // ── Req 9.7 + Req 6.1–6.3: Audit trail with negotiated price info ───
-        // Determine if any line used a negotiated price from the user
+        // ── Req 9.7 + Req 6.1–6.3: Bitácora con información de precio negociado ───
+        // Determinar si alguna línea usó un precio negociado por el usuario
         var usoPrecioNegociado = request.Lineas.Any(l => l.PrecioRealCobrado.HasValue);
 
-        // Build audit detail lines with comparative pricing
+        // Construir líneas de detalle de auditoría con precios comparativos
         var auditDetalles = request.Lineas.Select((linea, index) =>
         {
             var producto = productosDict[linea.ProductoId];
@@ -312,7 +316,10 @@ public class VentasController : ControllerBase
                 Detalles = auditDetalles
             });
 
-        // ── Build response ───────────────────────────────────────────────────
+        // Confirma la transacción: stock, venta, detalles y bitácora se guardan juntos
+        await tx.CommitAsync();
+
+        // ── Construir respuesta ──────────────────────────────────────────────
         var response = new VentaResponse(
             Id: venta.Id,
             ComercioId: venta.ComercioId,
@@ -341,12 +348,12 @@ public class VentasController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/tenants/ventas/bar-escolar — Register a quick sale in Bar Escolar mode.
-    /// Req 10.1: Activated when ConfiguracionesSucursal.EsBarEscolar = TRUE.
-    /// Req 10.2: Quantity = 1, PrecioLista, no intermediate confirmation screens.
-    /// Req 10.3: No ClienteId, TipoComprobante = "Ticket Interno".
-    /// Req 10.4: BOM-based stock decrement for Ensamblado products.
-    /// Req 10.5: Direct stock decrement for Venta Directa products.
+    /// POST /api/tenants/ventas/bar-escolar — Registra una venta rápida en modo Bar Escolar.
+    /// Req 10.1: Se activa cuando ConfiguracionesSucursal.EsBarEscolar = TRUE.
+    /// Req 10.2: Cantidad = 1, PrecioLista, sin pantallas de confirmación intermedias.
+    /// Req 10.3: Sin ClienteId, TipoComprobante = "Ticket Interno".
+    /// Req 10.4: Descuento de stock basado en BOM para productos Ensamblado.
+    /// Req 10.5: Descuento directo de stock para productos Venta Directa.
     /// </summary>
     [HttpPost("bar-escolar")]
     [Authorize(Policy = "CanSell")]
@@ -355,21 +362,21 @@ public class VentasController : ControllerBase
         var comercioId = GetComercioId();
         var usuarioId = GetUsuarioId();
 
-        // ── Validate EsBarEscolar is enabled (leer de ConfiguracionesSucursal) ──
+        // ── Validar que EsBarEscolar está habilitado (leer de ConfiguracionesSucursal) ──
         var configSucursal = await _db.ConfiguracionesSucursal
             .FirstOrDefaultAsync(cs => cs.SucursalId == request.SucursalId);
 
         if (configSucursal?.EsBarEscolar != true)
             return StatusCode(403, new { error = "El modo Bar Escolar no está habilitado para este comercio.", code = "BAR_ESCOLAR_DISABLED" });
 
-        // ── Validate sucursal belongs to the tenant ──────────────────────────
+        // ── Validar que la sucursal pertenece al tenant ─────────────────────
         var sucursalExists = await _db.Sucursales
             .AnyAsync(s => s.Id == request.SucursalId && s.ComercioId == comercioId);
 
         if (!sucursalExists)
             return BadRequest(new { error = "La sucursal no pertenece al comercio.", code = "INVALID_SUCURSAL" });
 
-        // ── Validate product exists, belongs to tenant, and is not Insumo ────
+        // ── Validar que el producto existe, pertenece al tenant y no es Insumo ──
         var producto = await _db.Productos
             .FirstOrDefaultAsync(p => p.Id == request.ProductoId && p.ComercioId == comercioId);
 
@@ -379,7 +386,11 @@ public class VentasController : ControllerBase
         if (producto.TipoArticulo == "Insumo")
             return BadRequest(new { error = $"Los productos de tipo Insumo no pueden ser vendidos en modo Bar Escolar.", code = "INSUMO_NOT_SELLABLE" });
 
-        // ── Decrement stock ──────────────────────────────────────────────────
+        // ── Transaccion_Venta: descuento de stock, cabecera, detalle y bitácora ──
+        // Si se sale sin CommitAsync (STOCK_ERROR o excepción), el dispose revierte todo.
+        await using var tx = await _db.Database.BeginTransactionAsync();
+
+        // ── Descontar stock ──────────────────────────────────────────────────
         if (producto.ManejaStock)
         {
             StockResult stockResult;
@@ -398,7 +409,7 @@ public class VentasController : ControllerBase
                 return Conflict(new { error = $"Error de stock para producto '{producto.Nombre}': {stockResult.Error}", code = "STOCK_ERROR" });
         }
 
-        // ── Create Venta record (Req 10.2, 10.3, 22.2) ────────────────────
+        // ── Crear registro Venta (Req 10.2, 10.3, 22.2) ─────────────────────
         var total = 1m * producto.PrecioLista;
 
         var detalle = new DetalleVenta
@@ -427,7 +438,7 @@ public class VentasController : ControllerBase
         _db.Ventas.Add(venta);
         await _db.SaveChangesAsync();
 
-        // ── Audit trail ──────────────────────────────────────────────────────
+        // ── Bitácora de auditoría ────────────────────────────────────────────
         await _auditService.RegistrarAsync(
             comercioId,
             usuarioId,
@@ -453,7 +464,10 @@ public class VentasController : ControllerBase
                 Detalles = new[] { new { detalle.ProductoId, detalle.Cantidad, detalle.PrecioRealCobrado } }
             });
 
-        // ── Build response ───────────────────────────────────────────────────
+        // Confirma la transacción: stock, venta, detalle y bitácora se guardan juntos
+        await tx.CommitAsync();
+
+        // ── Construir respuesta ──────────────────────────────────────────────
         var barResponse = new VentaResponse(
             Id: venta.Id,
             ComercioId: venta.ComercioId,
@@ -484,7 +498,7 @@ public class VentasController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/tenants/ventas — List sales history for the tenant.
+    /// GET /api/tenants/ventas — Lista el historial de ventas del tenant.
     /// Req 4.6: Retorna 403 si el Cajero no tiene MostrarVentasAlCajero habilitado.
     /// Req 4.7: Valida el toggle consultando ConfiguracionesSucursal de la sucursal del Cajero.
     /// </summary>
@@ -562,7 +576,7 @@ public class VentasController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/tenants/ventas/{id} — Get sale detail with line items.
+    /// GET /api/tenants/ventas/{id} — Obtiene el detalle de una venta con sus líneas.
     /// </summary>
     [HttpGet("{id:int}")]
     [Authorize(Policy = "TenantAccess")]

@@ -7,42 +7,38 @@ using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
 using SaasPOS.Infrastructure.Services;
+using SaasPOS.Tests.Integration;
 
 namespace SaasPOS.Tests.Properties;
 
 /// <summary>
 /// Property-based tests for stock-low notification creation.
+/// Se ejecutan sobre PostgreSQL real (PostgresFixture, colección "Postgres").
 /// **Validates: Requirements 7.7, 14.1**
 /// </summary>
+[Collection("Postgres")]
 public class Property17_StockLowNotificationTests
 {
-    private static (AppDbContext db, StockService service) CreateServiceWithRealNotification()
+    private readonly PostgresFixture _fixture;
+
+    public Property17_StockLowNotificationTests(PostgresFixture fixture)
     {
-        var tenantMock = new Mock<ITenantContext>();
-        tenantMock.Setup(t => t.ComercioId).Returns(1);
-        tenantMock.Setup(t => t.IsSuperAdmin).Returns(true);
+        _fixture = fixture;
+    }
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
+    private (AppDbContext db, StockService service, StockPgHarness.Escenario esc) CreateServiceWithRealNotification()
+    {
+        // Comercio, sucursal y plan con Ids únicos por iteración
+        var (db, esc) = StockPgHarness.Sembrar(_fixture, permiteNegativo: true);
 
-        var db = new AppDbContext(options, tenantMock.Object);
-
-        // Seed base entities
-        db.Planes.Add(new Plan { Id = 1, Nombre = "Básico", Precio = 10m, LimiteUsuarios = 5, LimiteAtributos = 2 });
-        db.Comercios.Add(new Comercio { Id = 1, Ruc = "123", RazonSocial = "Test", PlanId = 1, FechaRegistro = DateTime.UtcNow });
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = 1, PermiteVentaEnNegativo = true });
-        db.Sucursales.Add(new Sucursal { Id = 1, ComercioId = 1, Nombre = "Sucursal 1" });
-        db.SaveChanges();
-
-        // Use REAL NotificationService backed by the same InMemory DbContext
+        // Use REAL NotificationService backed by the same DbContext
         var emailServiceMock = new Mock<IEmailService>();
         var realNotificationService = new NotificationService(db, emailServiceMock.Object);
         var loggerMock = new Mock<ILogger<StockService>>();
         var auditServiceMock = new Mock<IAuditService>();
         var service = new StockService(db, realNotificationService, auditServiceMock.Object, loggerMock.Object);
 
-        return (db, service);
+        return (db, service, esc);
     }
 
     /// <summary>
@@ -65,14 +61,18 @@ public class Property17_StockLowNotificationTests
         var minDrop = initialStock - stockMinimo + 1;
         var dropAmount = minDrop + (decimal)(dropAmountRaw.Get % 1000);
 
-        var (db, service) = CreateServiceWithRealNotification();
+        var (db, service, esc) = CreateServiceWithRealNotification();
         using (db)
         {
+            var productoId = esc.BloqueBase + 100;
+            var comercioId = esc.ComercioId;
+            var sucursalId = esc.SucursalId;
+
             // Seed product
             var producto = new Producto
             {
-                Id = 100,
-                ComercioId = 1,
+                Id = productoId,
+                ComercioId = comercioId,
                 Nombre = "Producto Test",
                 TipoArticulo = "Venta Directa",
                 ManejaStock = true,
@@ -85,8 +85,8 @@ public class Property17_StockLowNotificationTests
             // Seed stock with initial quantity above threshold
             var stockRecord = new StockSucursal
             {
-                ProductoId = 100,
-                SucursalId = 1,
+                ProductoId = productoId,
+                SucursalId = sucursalId,
                 CantidadFisica = initialStock,
                 StockMinimo = stockMinimo
             };
@@ -95,10 +95,10 @@ public class Property17_StockLowNotificationTests
 
             // Act: decrement stock by amount that drops below StockMinimo
             var result = service.DecrementarStockVentaDirectaAsync(
-                productoId: 100,
-                sucursalId: 1,
+                productoId: productoId,
+                sucursalId: sucursalId,
                 cantidad: dropAmount,
-                comercioId: 1).GetAwaiter().GetResult();
+                comercioId: comercioId).GetAwaiter().GetResult();
 
             // The operation should succeed (PermiteVentaEnNegativo = true)
             if (!result.Success)
@@ -107,7 +107,7 @@ public class Property17_StockLowNotificationTests
             // Assert: A notification was created
             var notificaciones = db.Notificaciones
                 .IgnoreQueryFilters()
-                .Where(n => n.ComercioId == 1 && n.ProductoId == 100 && n.SucursalId == 1)
+                .Where(n => n.ComercioId == comercioId && n.ProductoId == productoId && n.SucursalId == sucursalId)
                 .ToList();
 
             if (notificaciones.Count != 1)
@@ -120,11 +120,11 @@ public class Property17_StockLowNotificationTests
                 return false;
 
             // Verify correct associations (Req 14.1)
-            if (notif.ComercioId != 1)
+            if (notif.ComercioId != comercioId)
                 return false;
-            if (notif.SucursalId != 1)
+            if (notif.SucursalId != sucursalId)
                 return false;
-            if (notif.ProductoId != 100)
+            if (notif.ProductoId != productoId)
                 return false;
 
             // Verify it has a meaningful Titulo and Mensaje (Req 7.7)

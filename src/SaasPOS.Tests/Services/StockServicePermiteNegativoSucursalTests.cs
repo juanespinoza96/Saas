@@ -6,6 +6,7 @@ using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
 using SaasPOS.Infrastructure.Services;
+using SaasPOS.Tests.Integration;
 
 namespace SaasPOS.Tests.Services;
 
@@ -13,42 +14,45 @@ namespace SaasPOS.Tests.Services;
 /// Verifica que StockService lee PermiteVentaEnNegativo de ConfiguracionesSucursal (la sucursal de la venta)
 /// y que ConfiguracionesComercio.PermiteVentaEnNegativo se ignora.
 /// </summary>
+[Collection("Postgres")]
 public class StockServicePermiteNegativoSucursalTests
 {
-    private const int SucursalId = 1;
-    private const int ProductoId = 100;
-    private const int IngredienteId = 200;
-    private const int EnsambladoId = 300;
+    private readonly PostgresFixture _fixture;
+
+    // Ids únicos por escenario (se asignan en Create); xUnit crea una instancia por prueba.
+    private int SucursalId;
+    private int ComercioId;
+    private int ProductoId;
+    private int IngredienteId;
+    private int EnsambladoId;
+
+    public StockServicePermiteNegativoSucursalTests(PostgresFixture fixture)
+    {
+        _fixture = fixture;
+    }
 
     /// <param name="sucursalPermite">null = sin fila en ConfiguracionesSucursal.</param>
     /// <param name="comercioPermite">Valor de ConfiguracionesComercio (sin uso); null = sin fila.</param>
-    private static (AppDbContext db, StockService service) Create(bool? sucursalPermite, bool? comercioPermite)
+    private (AppDbContext db, StockService service) Create(bool? sucursalPermite, bool? comercioPermite)
     {
-        var tenantMock = new Mock<ITenantContext>();
-        tenantMock.Setup(t => t.ComercioId).Returns(1);
-        tenantMock.Setup(t => t.IsSuperAdmin).Returns(true);
+        // PostgreSQL real: Plan, Comercio, Sucursal y (opcional) ConfiguracionSucursal con Ids únicos
+        var (db, esc) = StockPgHarness.Sembrar(_fixture, sucursalPermite);
+        SucursalId = esc.SucursalId;
+        ComercioId = esc.ComercioId;
+        ProductoId = esc.BloqueBase + 100;
+        IngredienteId = esc.BloqueBase + 200;
+        EnsambladoId = esc.BloqueBase + 300;
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-        var db = new AppDbContext(options, tenantMock.Object);
-
-        db.Planes.Add(new Plan { Id = 1, Nombre = "Básico", Precio = 10m, LimiteUsuarios = 5, LimiteAtributos = 2 });
-        db.Comercios.Add(new Comercio { Id = 1, Ruc = "123", RazonSocial = "Test", PlanId = 1, FechaRegistro = DateTime.UtcNow });
-        db.Sucursales.Add(new Sucursal { Id = SucursalId, ComercioId = 1, Nombre = "Sucursal 1" });
-        if (sucursalPermite.HasValue)
-            db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = SucursalId, PermiteVentaEnNegativo = sucursalPermite.Value });
         if (comercioPermite.HasValue)
-            db.ConfiguracionesComercio.Add(new ConfiguracionComercio { ComercioId = 1, PermiteVentaEnNegativo = comercioPermite.Value });
+            db.ConfiguracionesComercio.Add(new ConfiguracionComercio { ComercioId = ComercioId, PermiteVentaEnNegativo = comercioPermite.Value });
 
         // Venta Directa con stock 5
-        db.Productos.Add(new Producto { Id = ProductoId, ComercioId = 1, Nombre = "VD", TipoArticulo = "Venta Directa", ManejaStock = true, PrecioLista = 10m, PrecioMinimo = 8m });
+        db.Productos.Add(new Producto { Id = ProductoId, ComercioId = ComercioId, Nombre = "VD", TipoArticulo = "Venta Directa", ManejaStock = true, PrecioLista = 10m, PrecioMinimo = 8m });
         db.StockSucursal.Add(new StockSucursal { ProductoId = ProductoId, SucursalId = SucursalId, CantidadFisica = 5m, StockMinimo = 0m });
 
         // Ensamblado con un ingrediente (stock 2, receta 0.5 por unidad)
-        db.Productos.Add(new Producto { Id = IngredienteId, ComercioId = 1, Nombre = "Ingrediente", TipoArticulo = "Insumo", ManejaStock = true, PrecioLista = 1m, PrecioMinimo = 1m });
-        db.Productos.Add(new Producto { Id = EnsambladoId, ComercioId = 1, Nombre = "Ensamblado", TipoArticulo = "Ensamblado", ManejaStock = true, PrecioLista = 20m, PrecioMinimo = 15m });
+        db.Productos.Add(new Producto { Id = IngredienteId, ComercioId = ComercioId, Nombre = "Ingrediente", TipoArticulo = "Insumo", ManejaStock = true, PrecioLista = 1m, PrecioMinimo = 1m });
+        db.Productos.Add(new Producto { Id = EnsambladoId, ComercioId = ComercioId, Nombre = "Ensamblado", TipoArticulo = "Ensamblado", ManejaStock = true, PrecioLista = 20m, PrecioMinimo = 15m });
         db.RecetasProducto.Add(new RecetaProducto { ProductoFinalId = EnsambladoId, IngredienteId = IngredienteId, CantidadRequerida = 0.5m });
         db.StockSucursal.Add(new StockSucursal { ProductoId = IngredienteId, SucursalId = SucursalId, CantidadFisica = 2m, StockMinimo = 0m });
         db.SaveChanges();

@@ -1,47 +1,42 @@
 ﻿using FsCheck;
 using FsCheck.Xunit;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
 using SaasPOS.Infrastructure.Services;
+using SaasPOS.Tests.Integration;
 
 namespace SaasPOS.Tests.Properties;
 
 /// <summary>
 /// Property-based tests for negative stock prevention when PermiteVentaEnNegativo is FALSE.
+/// Se ejecutan sobre PostgreSQL real (PostgresFixture, colección "Postgres").
 /// **Validates: Requirements 7.4, 7.5**
 /// </summary>
+[Collection("Postgres")]
 public class Property10_NegativeStockPreventionTests
 {
-    private static (AppDbContext db, StockService service) CreateService(bool permiteNegativo)
+    private readonly PostgresFixture _fixture;
+
+    public Property10_NegativeStockPreventionTests(PostgresFixture fixture)
     {
-        var tenantMock = new Mock<ITenantContext>();
-        tenantMock.Setup(t => t.ComercioId).Returns(1);
-        tenantMock.Setup(t => t.IsSuperAdmin).Returns(true);
+        _fixture = fixture;
+    }
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-
-        var db = new AppDbContext(options, tenantMock.Object);
-
-        db.Planes.Add(new Plan { Id = 1, Nombre = "Básico", Precio = 10m, LimiteUsuarios = 5, LimiteAtributos = 2 });
-        db.Comercios.Add(new Comercio { Id = 1, Ruc = "123", RazonSocial = "Test", PlanId = 1, FechaRegistro = DateTime.UtcNow });
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = 1, PermiteVentaEnNegativo = permiteNegativo });
-        db.Sucursales.Add(new Sucursal { Id = 1, ComercioId = 1, Nombre = "Sucursal 1" });
-        db.SaveChanges();
+    private (AppDbContext db, StockService service, StockPgHarness.Escenario esc) CreateService(bool permiteNegativo)
+    {
+        // Comercio, sucursal y plan con Ids únicos por iteración
+        var (db, esc) = StockPgHarness.Sembrar(_fixture, permiteNegativo);
 
         var notifMock = new Mock<INotificationService>();
         var loggerMock = new Mock<ILogger<StockService>>();
         var auditMock = new Mock<IAuditService>();
         var service = new StockService(db, notifMock.Object, auditMock.Object, loggerMock.Object);
 
-        return (db, service);
+        return (db, service, esc);
     }
 
     /// <summary>
@@ -57,13 +52,14 @@ public class Property10_NegativeStockPreventionTests
         var extra = (decimal)extraRaw.Get;
         var cantidad = stock + extra; // Always exceeds current stock
 
-        var (db, service) = CreateService(permiteNegativo: false);
+        var (db, service, esc) = CreateService(permiteNegativo: false);
         using (db)
         {
+            var productoId = esc.BloqueBase + 100;
             var producto = new Producto
             {
-                Id = 100,
-                ComercioId = 1,
+                Id = productoId,
+                ComercioId = esc.ComercioId,
                 Nombre = "Producto VD",
                 TipoArticulo = "Venta Directa",
                 ManejaStock = true,
@@ -75,8 +71,8 @@ public class Property10_NegativeStockPreventionTests
 
             db.StockSucursal.Add(new StockSucursal
             {
-                ProductoId = 100,
-                SucursalId = 1,
+                ProductoId = productoId,
+                SucursalId = esc.SucursalId,
                 CantidadFisica = stock,
                 StockMinimo = 0
             });
@@ -84,10 +80,10 @@ public class Property10_NegativeStockPreventionTests
 
             // Act
             var result = service.DecrementarStockVentaDirectaAsync(
-                productoId: 100,
-                sucursalId: 1,
+                productoId: productoId,
+                sucursalId: esc.SucursalId,
                 cantidad: cantidad,
-                comercioId: 1).GetAwaiter().GetResult();
+                comercioId: esc.ComercioId).GetAwaiter().GetResult();
 
             // Assert: sale must be blocked
             if (result.Success)
@@ -96,7 +92,7 @@ public class Property10_NegativeStockPreventionTests
             // Assert: stock remains unchanged
             var updatedStock = db.StockSucursal
                 .IgnoreQueryFilters()
-                .First(s => s.ProductoId == 100 && s.SucursalId == 1);
+                .First(s => s.ProductoId == productoId && s.SucursalId == esc.SucursalId);
 
             return updatedStock.CantidadFisica == stock;
         }
@@ -114,13 +110,14 @@ public class Property10_NegativeStockPreventionTests
         var cantidad = (decimal)cantidadRaw.Get;
         var stock = (decimal)stockRaw.Get + cantidad; // stock always >= cantidad
 
-        var (db, service) = CreateService(permiteNegativo: false);
+        var (db, service, esc) = CreateService(permiteNegativo: false);
         using (db)
         {
+            var productoId = esc.BloqueBase + 100;
             var producto = new Producto
             {
-                Id = 100,
-                ComercioId = 1,
+                Id = productoId,
+                ComercioId = esc.ComercioId,
                 Nombre = "Producto VD",
                 TipoArticulo = "Venta Directa",
                 ManejaStock = true,
@@ -132,8 +129,8 @@ public class Property10_NegativeStockPreventionTests
 
             db.StockSucursal.Add(new StockSucursal
             {
-                ProductoId = 100,
-                SucursalId = 1,
+                ProductoId = productoId,
+                SucursalId = esc.SucursalId,
                 CantidadFisica = stock,
                 StockMinimo = 0
             });
@@ -141,10 +138,10 @@ public class Property10_NegativeStockPreventionTests
 
             // Act
             var result = service.DecrementarStockVentaDirectaAsync(
-                productoId: 100,
-                sucursalId: 1,
+                productoId: productoId,
+                sucursalId: esc.SucursalId,
                 cantidad: cantidad,
-                comercioId: 1).GetAwaiter().GetResult();
+                comercioId: esc.ComercioId).GetAwaiter().GetResult();
 
             // Assert: sale must succeed
             if (!result.Success)
@@ -153,7 +150,7 @@ public class Property10_NegativeStockPreventionTests
             // Assert: stock == initial - cantidad
             var updatedStock = db.StockSucursal
                 .IgnoreQueryFilters()
-                .First(s => s.ProductoId == 100 && s.SucursalId == 1);
+                .First(s => s.ProductoId == productoId && s.SucursalId == esc.SucursalId);
 
             return updatedStock.CantidadFisica == stock - cantidad;
         }
@@ -170,14 +167,18 @@ public class Property10_NegativeStockPreventionTests
     {
         var cantidad = (decimal)cantidadRaw.Get;
 
-        var (db, service) = CreateService(permiteNegativo: false);
+        var (db, service, esc) = CreateService(permiteNegativo: false);
         using (db)
         {
-            // Product: Ensamblado with id 200
+            var ensambladoId = esc.BloqueBase + 200;
+            var ingrediente1Id = esc.BloqueBase + 301;
+            var ingrediente2Id = esc.BloqueBase + 302;
+
+            // Product: Ensamblado
             var ensamblado = new Producto
             {
-                Id = 200,
-                ComercioId = 1,
+                Id = ensambladoId,
+                ComercioId = esc.ComercioId,
                 Nombre = "Ensamblado Test",
                 TipoArticulo = "Ensamblado",
                 ManejaStock = true,
@@ -189,8 +190,8 @@ public class Property10_NegativeStockPreventionTests
             // Ingredient 1: sufficient stock (CantidadRequerida=1, stock=1000)
             var ingrediente1 = new Producto
             {
-                Id = 301,
-                ComercioId = 1,
+                Id = ingrediente1Id,
+                ComercioId = esc.ComercioId,
                 Nombre = "Ingrediente 1",
                 TipoArticulo = "Insumo",
                 ManejaStock = true,
@@ -202,8 +203,8 @@ public class Property10_NegativeStockPreventionTests
             // Ingredient 2: insufficient stock (CantidadRequerida=2, stock=1 => needs 2*cantidad but only has 1)
             var ingrediente2 = new Producto
             {
-                Id = 302,
-                ComercioId = 1,
+                Id = ingrediente2Id,
+                ComercioId = esc.ComercioId,
                 Nombre = "Ingrediente 2",
                 TipoArticulo = "Insumo",
                 ManejaStock = true,
@@ -216,14 +217,14 @@ public class Property10_NegativeStockPreventionTests
             // Recipe entries
             db.RecetasProducto.Add(new RecetaProducto
             {
-                ProductoFinalId = 200,
-                IngredienteId = 301,
+                ProductoFinalId = ensambladoId,
+                IngredienteId = ingrediente1Id,
                 CantidadRequerida = 1m
             });
             db.RecetasProducto.Add(new RecetaProducto
             {
-                ProductoFinalId = 200,
-                IngredienteId = 302,
+                ProductoFinalId = ensambladoId,
+                IngredienteId = ingrediente2Id,
                 CantidadRequerida = 2m // Needs 2 * cantidad units
             });
             db.SaveChanges();
@@ -232,8 +233,8 @@ public class Property10_NegativeStockPreventionTests
             decimal stockIngrediente1 = 1000m;
             db.StockSucursal.Add(new StockSucursal
             {
-                ProductoId = 301,
-                SucursalId = 1,
+                ProductoId = ingrediente1Id,
+                SucursalId = esc.SucursalId,
                 CantidadFisica = stockIngrediente1,
                 StockMinimo = 0
             });
@@ -242,8 +243,8 @@ public class Property10_NegativeStockPreventionTests
             decimal stockIngrediente2 = 1m;
             db.StockSucursal.Add(new StockSucursal
             {
-                ProductoId = 302,
-                SucursalId = 1,
+                ProductoId = ingrediente2Id,
+                SucursalId = esc.SucursalId,
                 CantidadFisica = stockIngrediente2,
                 StockMinimo = 0
             });
@@ -251,10 +252,10 @@ public class Property10_NegativeStockPreventionTests
 
             // Act
             var result = service.DecrementarStockEnsambladoAsync(
-                productoEnsambladoId: 200,
-                sucursalId: 1,
+                productoEnsambladoId: ensambladoId,
+                sucursalId: esc.SucursalId,
                 cantidad: cantidad,
-                comercioId: 1).GetAwaiter().GetResult();
+                comercioId: esc.ComercioId).GetAwaiter().GetResult();
 
             // Assert: sale must be blocked
             if (result.Success)
@@ -263,11 +264,11 @@ public class Property10_NegativeStockPreventionTests
             // Assert: ALL ingredient stocks remain unchanged
             var stock1 = db.StockSucursal
                 .IgnoreQueryFilters()
-                .First(s => s.ProductoId == 301 && s.SucursalId == 1);
+                .First(s => s.ProductoId == ingrediente1Id && s.SucursalId == esc.SucursalId);
 
             var stock2 = db.StockSucursal
                 .IgnoreQueryFilters()
-                .First(s => s.ProductoId == 302 && s.SucursalId == 1);
+                .First(s => s.ProductoId == ingrediente2Id && s.SucursalId == esc.SucursalId);
 
             return stock1.CantidadFisica == stockIngrediente1
                 && stock2.CantidadFisica == stockIngrediente2;
