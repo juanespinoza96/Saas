@@ -7,6 +7,7 @@ using SaasPOS.Application.DTOs;
 using SaasPOS.Application.DTOs.Results;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Api.Middleware;
+using SaasPOS.Api.Security;
 using SaasPOS.Infrastructure.Services;
 
 namespace SaasPOS.Api.Controllers;
@@ -50,10 +51,10 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Authenticates a user and returns a JWT token.
-    /// Returns a generic error message for any failure mode (Req 3.2).
-    /// Enforces account lockout after 10 failed attempts in 30 min (Req 23.8).
-    /// Includes remainingAttempts and lockoutSeconds on credential failures (Req 4.5, 4.6, 4.7).
+    /// Autentica a un usuario y devuelve un token JWT.
+    /// Devuelve un mensaje de error genérico ante cualquier modo de fallo (Req 3.2).
+    /// Aplica bloqueo de cuenta tras 10 intentos fallidos en 30 min (Req 23.8).
+    /// Incluye remainingAttempts y lockoutSeconds ante fallos de credenciales (Req 4.5, 4.6, 4.7).
     /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
@@ -62,8 +63,8 @@ public class AuthController : ControllerBase
     {
         var ipAddress = RateLimitHelpers.ObtenerIpCliente(HttpContext);
 
-        // Req 23.8: Check lockout before attempting authentication.
-        // Return same generic message to not reveal lockout state.
+        // Req 23.8: Verificar el bloqueo antes de intentar autenticar.
+        // Devolver el mismo mensaje genérico para no revelar el estado de bloqueo.
         if (_accountLockout.IsLockedOut(request.Email))
         {
             LogFailedLoginAsync(request.Email, ipAddress, "Cuenta bloqueada por intentos fallidos");
@@ -288,7 +289,7 @@ public class AuthController : ControllerBase
     /// servicio. Mapea el resultado a 200 (éxito) o 400 (incumple política, PolicyError, Req 11.1).
     /// </summary>
     [HttpPost("change-password")]
-    [Authorize]
+    [Authorize(Policy = Policies.Authenticated)]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
     {
         var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -322,7 +323,7 @@ public class AuthController : ControllerBase
     /// Mapea el resultado a 200 (éxito), 401 (contraseña actual incorrecta) o 400 (nueva incumple política).
     /// </summary>
     [HttpPost("change-password-voluntary")]
-    [Authorize]
+    [Authorize(Policy = Policies.Authenticated)]
     public async Task<IActionResult> ChangePasswordVoluntary([FromBody] ChangePasswordVoluntaryRequest request)
     {
         var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -367,7 +368,7 @@ public class AuthController : ControllerBase
     /// de forma tolerante: ausente/ininteligible = null/false, sin provocar error.
     /// </summary>
     [HttpPost("refresh")]
-    [Authorize]
+    [Authorize(Policy = Policies.Authenticated)]
     public async Task<IActionResult> Refresh()
     {
         // ── Claims OBLIGATORIOS: TryParse → Unauthorized() ante cualquier ausencia/invalidez ──
@@ -425,11 +426,11 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Logs out the current user by adding their token's JTI to the blocklist (Req 3.3, 3.4).
-    /// Any subsequent request with the same token will receive 401.
+    /// Cierra la sesión del usuario actual agregando el JTI de su token a la lista de bloqueo (Req 3.3, 3.4).
+    /// Cualquier petición posterior con el mismo token recibirá 401.
     /// </summary>
     [HttpPost("logout")]
-    [Authorize]
+    [Authorize(Policy = Policies.Authenticated)]
     public IActionResult Logout()
     {
         var jti = User.FindFirstValue(JwtRegisteredClaimNames.Jti);
@@ -448,7 +449,7 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Logs a failed login attempt to the audit trail (Req 3.4, 23.10).
+    /// Registra un intento de login fallido en la auditoría (Req 3.4, 23.10).
     /// Fire-and-forget para no afectar la latencia de la respuesta ni introducir un canal de
     /// temporización que distinga logins fallidos de exitosos (Req 3.2, 4.x).
     ///

@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using SaasPOS.Api.Security;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -21,7 +23,7 @@ var config = builder.Configuration;
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(config.GetConnectionString("DefaultConnection")));
 
-// ── Tenant Context (Scoped — populated per-request from JWT claims) ───────────
+// ── Tenant Context (Scoped — se llena por petición desde los claims del JWT) ───────────
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped<TenantContextAccessor>();
@@ -33,42 +35,42 @@ builder.Services.Configure<JwtSettings>(config.GetSection(JwtSettings.SectionNam
 builder.Services.AddScoped<IPasswordEncryptionService, AesPasswordEncryptionService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 
-// ── Subscription Guard (plan limit enforcement) ───────────────────────────────
+// ── Subscription Guard (aplicación de límites del plan) ───────────────────────────────
 builder.Services.AddScoped<ISubscriptionGuard, SubscriptionGuard>();
 
-// ── Role Validator (roles por plan enforcement) ───────────────────────────────
+// ── Role Validator (aplicación de roles por plan) ───────────────────────────────
 builder.Services.AddScoped<IRoleValidator, RoleValidator>();
 
-// ── Audit Service (Req 6.7: audit log for product changes) ────────────────────
+// ── Audit Service (Req 6.7: bitácora de auditoría de cambios de producto) ────────────────────
 builder.Services.AddScoped<IAuditService, AuditService>();
 
-// ── Security Audit Service (Req 3.4, 3.7: security event logging) ─────────────
+// ── Security Audit Service (Req 3.4, 3.7: registro de eventos de seguridad) ─────────────
 builder.Services.AddScoped<ISecurityAuditService, SecurityAuditService>();
 
-// ── Security Settings (SSRF protection + CSP configuration, Req 3.1, 3.2) ────
+// ── Security Settings (protección SSRF + configuración de CSP, Req 3.1, 3.2) ────
 builder.Services.Configure<SecuritySettings>(config.GetSection(SecuritySettings.SectionName));
 builder.Services.AddSingleton<IUrlValidationService, UrlValidationService>();
 
-// ── Configuracion Sucursal Service (per-branch configuration) ─────────────────
+// ── Configuracion Sucursal Service (configuración por sucursal) ─────────────────
 builder.Services.AddScoped<IConfiguracionSucursalService, ConfiguracionSucursalService>();
 
 // ── Comprobantes Config Service (Req 6.x: tipos de respaldo comercial) ────────
 builder.Services.AddScoped<IComprobantesConfigService, ComprobantesConfigService>();
 
-// ── Stock Service (Req 7.x: stock management) ─────────────────────────────────
+// ── Stock Service (Req 7.x: gestión de stock) ─────────────────────────────────
 builder.Services.AddScoped<IStockService, StockService>();
 
-// ── Notification Service (Req 7.7: low stock notifications) ───────────────────
+// ── Notification Service (Req 7.7: notificaciones de stock bajo) ───────────────────
 builder.Services.AddScoped<INotificationService, NotificationService>();
 
-// ── Email Service (Req 14.5, 19.11, 19.12: persistent email queue) ────────────
+// ── Email Service (Req 14.5, 19.11, 19.12: cola de correo persistente) ────────────
 builder.Services.Configure<SaasPOS.Infrastructure.Configuration.SmtpSettings>(
     config.GetSection(SaasPOS.Infrastructure.Configuration.SmtpSettings.SectionName));
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddTransient<ISmtpClient, SmtpEmailClient>();
 builder.Services.AddHostedService<EmailProcessorBackgroundService>();
 
-// ── Billing Service (Req 19.x: subscription billing) ──────────────────────────
+// ── Billing Service (Req 19.x: facturación de suscripciones) ──────────────────────────
 builder.Services.AddScoped<IBillingService, BillingService>();
 builder.Services.AddHostedService<BillingCutBackgroundService>();
 
@@ -84,10 +86,10 @@ builder.Services.AddHostedService<PasswordRecoveryCleanupBackgroundService>();
 // manteniendo acotada la tabla de revocación de JTI individual (estado de seguridad global).
 builder.Services.AddHostedService<JtiRevocadoCleanupBackgroundService>();
 
-// ── Report Engine (Req 13.x: report generation and export) ────────────────────
+// ── Report Engine (Req 13.x: generación y exportación de reportes) ────────────────────
 builder.Services.AddScoped<IReportEngine, ReportEngine>();
 
-// ── SRI Service (Req 11.x: electronic invoicing) ──────────────────────────────
+// ── SRI Service (Req 11.x: facturación electrónica) ──────────────────────────────
 builder.Services.AddHttpClient<ISRIService, SRIService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
@@ -99,15 +101,15 @@ builder.Services.AddSingleton<ITimezoneService, TimezoneService>();
 // ── Timezone Resolver (Scoped — resuelve zona horaria por request) ──────────────
 builder.Services.AddScoped<ITimezoneResolver, TimezoneResolver>();
 
-// ── IP Blocking Service (Singleton — DDoS protection, Req 23.6) ───────────────
+// ── IP Blocking Service (Singleton — protección contra DDoS, Req 23.6) ───────────────
 builder.Services.AddSingleton<IIpBlockingService, IpBlockingService>();
 
-// ── JTI Blocklist (Singleton — state must persist across requests) ─────────────
+// ── JTI Blocklist (Singleton — el estado debe persistir entre peticiones) ─────────────
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<JtiBlocklist>();
 builder.Services.AddSingleton<IJtiBlocklist>(sp => sp.GetRequiredService<JtiBlocklist>());
 
-// ── Account Lockout (Singleton — Req 23.8: brute-force protection) ────────────
+// ── Account Lockout (Singleton — Req 23.8: protección contra fuerza bruta) ────────────
 builder.Services.AddSingleton<IAccountLockoutService, AccountLockoutService>();
 
 // ── Login Attempt Tracker (Singleton — Req 4.5, 4.6, 4.7: intentos restantes) ─
@@ -133,8 +135,8 @@ var audience = jwtSection["Audience"] ?? "saas-pos-clients";
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        // Prevent .NET from remapping JWT claims (e.g., "role" → long ClaimTypes.Role URI).
-        // Our middleware reads claims by their original short names.
+        // Evita que .NET remapee los claims del JWT (p. ej., "role" → URI larga ClaimTypes.Role).
+        // Nuestro middleware lee los claims por sus nombres cortos originales.
         options.MapInboundClaims = false;
 
         options.TokenValidationParameters = new TokenValidationParameters
@@ -181,7 +183,41 @@ builder.Services.AddAuthorization(options =>
 
     options.AddPolicy("SuperAdminOnly", policy =>
         policy.RequireRole("SuperAdmin"));
+
+    // Políticas nuevas (control de acceso por rol en rutas)
+    options.AddPolicy(Policies.CanUseAI, policy =>
+        policy.RequireRole("Dueño", "Gerente"));
+
+    options.AddPolicy(Policies.CanViewCatalogCosts, policy =>
+        policy.RequireRole("Dueño", "Gerente"));
+
+    options.AddPolicy(Policies.CanViewRecipes, policy =>
+        policy.RequireRole("Dueño", "Gerente", "Bodeguero"));
+
+    options.AddPolicy(Policies.CanViewClientes, policy =>
+        policy.RequireRole("Dueño", "Gerente", "Cajero"));
+
+    options.AddPolicy(Policies.CanViewVentas, policy =>
+        policy.RequireRole("Dueño", "Gerente", "Supervisor", "Cajero"));
+
+    options.AddPolicy(Policies.CanViewCatalog, policy =>
+        policy.RequireRole("Dueño", "Gerente", "Cajero", "Bodeguero"));
+
+    options.AddPolicy(Policies.CanViewPreciosVolumen, policy =>
+        policy.RequireRole("Dueño", "Gerente", "Cajero"));
+
+    // Solo autenticación (cualquier rol): endpoints de sesión y cambio de contraseña
+    options.AddPolicy(Policies.Authenticated, policy =>
+        policy.RequireAuthenticatedUser());
+
+    // Deny-by-default: un endpoint sin política explícita exige al menos autenticación
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
 });
+
+// 403 de políticas con cuerpo JSON y código FORBIDDEN
+builder.Services.AddSingleton<IAuthorizationMiddlewareResultHandler, ForbiddenJsonAuthorizationResultHandler>();
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 var posOrigin = config["Cors:PosOrigin"] ?? "https://pos.saas.com";
@@ -299,7 +335,7 @@ builder.Services.AddRateLimiter(options =>
             });
     });
 
-    // Req 23.3: Password Recovery — 3 requests/hour per IP (partitioned by IP)
+    // Req 23.3: Password Recovery — 3 solicitudes/hora por IP (particionado por IP)
     options.AddPolicy("PasswordRecoveryPolicy", context =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -488,7 +524,7 @@ builder.Services.AddSwaggerGen(c =>
         Description = "Multi-tenant SaaS POS system API"
     });
 
-    // Add JWT bearer support in Swagger UI
+    // Agregar soporte de JWT bearer en la UI de Swagger
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         In = ParameterLocation.Header,
@@ -510,8 +546,8 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 // ── Kestrel Body Size Limit (Req 23.12: 1MB default) ──────────────────────────
-// NOTE: For the SRI electronic signature upload endpoint, use [RequestSizeLimit(5_242_880)]
-// attribute on the controller action to allow up to 5MB.
+// NOTA: Para el endpoint de carga de la firma electrónica del SRI, usar [RequestSizeLimit(5_242_880)]
+// en la acción del controlador para permitir hasta 5MB.
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.Limits.MaxRequestBodySize = 1_048_576; // 1 MB
@@ -567,13 +603,13 @@ hostScopeFactory = app.Services.GetRequiredService<IServiceScopeFactory>();
 }
 
 // ── Middleware pipeline (order matters) ───────────────────────────────────────
-// Req 18.2/18.3: Global exception handler must be first to catch all errors
+// Req 18.2/18.3: el manejador global de excepciones debe ir primero para capturar todos los errores
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
-// Req 23.4/23.5: Security headers on every response
+// Req 23.4/23.5: cabeceras de seguridad en cada respuesta
 app.UseMiddleware<SecurityHeadersMiddleware>();
 
-// Req 23.7/23.9/23.11/23.12: Input validation (SQL injection, XSS, Content-Type)
+// Req 23.7/23.9/23.11/23.12: validación de entrada (inyección SQL, XSS, Content-Type)
 app.UseMiddleware<InputValidationMiddleware>();
 
 if (app.Environment.IsDevelopment())
@@ -589,7 +625,7 @@ app.UseCookiePolicy();
 
 app.UseCors("SaaS");
 
-// Req 23.6: IP blocking middleware (DDoS protection) — must be before rate limiter
+// Req 23.6: middleware de bloqueo por IP (protección contra DDoS) — debe ir antes del rate limiter
 // ============================================================================
 // MODIFICACIÓN TEMPORAL SOLO PARA PRUEBAS E2E (Playwright) - RESTAURAR AL TERMINAR
 //
@@ -737,5 +773,5 @@ static Task RegistrarAuditoriaRechazoAsync(
     });
 }
 
-// Expose Program for integration tests
+// Exponer Program para las pruebas de integración
 public partial class Program { }

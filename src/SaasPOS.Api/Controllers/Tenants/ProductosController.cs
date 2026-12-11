@@ -2,7 +2,9 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
+using SaasPOS.Application.Helpers;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
@@ -28,17 +30,24 @@ public class ProductosController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/tenants/productos — List productos for the authenticated comercio.
-    /// Excludes products of type "Insumo" (Req 6.6: POS excludes Insumo from sale interfaces).
+    /// GET /api/tenants/productos — Lista los productos del comercio autenticado.
+    /// Devuelve un DTO distinto según el rol (Dueño/Gerente: gestión; Cajero: venta;
+    /// Bodeguero: inventario sin precios). El Supervisor recibe 403 FORBIDDEN.
+    /// Excluye los productos de tipo "Insumo".
     /// </summary>
     [HttpGet]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewCatalog)]
     public async Task<IActionResult> GetAll()
     {
         var comercioId = GetComercioId();
+        var rol = User.FindFirstValue("role") ?? User.FindFirstValue(ClaimTypes.Role);
+
+        // Defensa en profundidad: la política ya filtra, pero el mapeador es la última barrera
+        if (!ProductoMapper.PuedeVerCatalogo(rol))
+            return StatusCode(403, new { error = "Acceso denegado. Su rol no tiene permiso para este recurso.", code = "FORBIDDEN" });
 
         var productos = await _db.Productos
-            .Where(p => p.ComercioId == comercioId && p.TipoArticulo != "Insumo")
+            .Where(p => p.ComercioId == comercioId && p.TipoArticulo != ProductoMapper.TipoInsumo)
             .Select(p => new ProductoDto(
                 p.Id,
                 p.Nombre,
@@ -52,13 +61,13 @@ public class ProductosController : ControllerBase
                 p.PrecioMinimo))
             .ToListAsync();
 
-        return Ok(productos);
+        return Ok(ProductoMapper.ProyectarParaRol(rol, productos));
     }
 
     /// <summary>
-    /// POST /api/tenants/productos — Create a new producto.
-    /// Validates that Ensamblado type must have at least one RecetaProducto (Req 6.5).
-    /// Logs creation in audit trail (Req 6.7).
+    /// POST /api/tenants/productos — Crea un nuevo producto.
+    /// Valida que el tipo Ensamblado tenga al menos una RecetaProducto (Req 6.5).
+    /// Registra la creación en la bitácora de auditoría (Req 6.7).
     /// </summary>
     [HttpPost]
     [Authorize(Policy = "CanManageProducts")]
@@ -67,12 +76,12 @@ public class ProductosController : ControllerBase
         var comercioId = GetComercioId();
         var usuarioId = GetUsuarioId();
 
-        // Validate TipoArticulo
+        // Validar TipoArticulo
         var tiposValidos = new[] { "Venta Directa", "Insumo", "Ensamblado" };
         if (!tiposValidos.Contains(request.TipoArticulo))
             return BadRequest(new { error = "TipoArticulo inválido. Valores permitidos: Venta Directa, Insumo, Ensamblado.", code = "INVALID_TIPO_ARTICULO" });
 
-        // Req 6.5: Ensamblado requires at least one RecetaProducto — cannot be created standalone
+        // Req 6.5: Ensamblado requiere al menos una RecetaProducto; no se puede crear de forma independiente
         if (request.TipoArticulo == "Ensamblado")
             return BadRequest(new { error = "Un producto de tipo Ensamblado requiere al menos un ingrediente en su receta. Use el endpoint de receta después de crear el producto o proporcione receta.", code = "ENSAMBLADO_REQUIRES_RECETA" });
 
@@ -93,7 +102,7 @@ public class ProductosController : ControllerBase
         _db.Productos.Add(producto);
         await _db.SaveChangesAsync();
 
-        // Req 6.7: Audit log
+        // Req 6.7: Registro de auditoría
         await _auditService.RegistrarAsync(
             comercioId,
             usuarioId,
@@ -131,9 +140,9 @@ public class ProductosController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/tenants/productos/{id} — Update an existing producto.
-    /// Validates that Ensamblado type must have at least one RecetaProducto (Req 6.5).
-    /// Logs update in audit trail (Req 6.7).
+    /// PUT /api/tenants/productos/{id} — Actualiza un producto existente.
+    /// Valida que el tipo Ensamblado tenga al menos una RecetaProducto (Req 6.5).
+    /// Registra la actualización en la bitácora de auditoría (Req 6.7).
     /// </summary>
     [HttpPut("{id:int}")]
     [Authorize(Policy = "CanManageProducts")]
@@ -148,12 +157,12 @@ public class ProductosController : ControllerBase
         if (producto is null)
             return NotFound(new { error = "Producto no encontrado.", code = "PRODUCTO_NOT_FOUND" });
 
-        // Validate TipoArticulo
+        // Validar TipoArticulo
         var tiposValidos = new[] { "Venta Directa", "Insumo", "Ensamblado" };
         if (!tiposValidos.Contains(request.TipoArticulo))
             return BadRequest(new { error = "TipoArticulo inválido. Valores permitidos: Venta Directa, Insumo, Ensamblado.", code = "INVALID_TIPO_ARTICULO" });
 
-        // Req 6.5: If updating to Ensamblado, must already have at least one RecetaProducto
+        // Req 6.5: Si se actualiza a Ensamblado, ya debe tener al menos una RecetaProducto
         if (request.TipoArticulo == "Ensamblado")
         {
             var hasReceta = await _db.RecetasProducto.AnyAsync(r => r.ProductoFinalId == id);
@@ -161,7 +170,7 @@ public class ProductosController : ControllerBase
                 return BadRequest(new { error = "Un producto de tipo Ensamblado requiere al menos un ingrediente en su receta.", code = "ENSAMBLADO_REQUIRES_RECETA" });
         }
 
-        // Capture previous values for audit
+        // Capturar los valores previos para la auditoría
         var valoresAnteriores = new
         {
             producto.Id,
@@ -176,7 +185,7 @@ public class ProductosController : ControllerBase
             producto.PrecioMinimo
         };
 
-        // Apply updates
+        // Aplicar las actualizaciones
         producto.Nombre = request.Nombre;
         producto.TipoArticulo = request.TipoArticulo;
         producto.CategoriaId = request.CategoriaId;
@@ -189,7 +198,7 @@ public class ProductosController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // Req 6.7: Audit log
+        // Req 6.7: Registro de auditoría
         await _auditService.RegistrarAsync(
             comercioId,
             usuarioId,
@@ -227,7 +236,7 @@ public class ProductosController : ControllerBase
     }
 
     /// <summary>
-    /// DELETE /api/tenants/productos/{id} — Delete a producto.
+    /// DELETE /api/tenants/productos/{id} — Elimina un producto.
     /// </summary>
     [HttpDelete("{id:int}")]
     [Authorize(Policy = "CanManageProducts")]
@@ -241,7 +250,7 @@ public class ProductosController : ControllerBase
         if (producto is null)
             return NotFound(new { error = "Producto no encontrado.", code = "PRODUCTO_NOT_FOUND" });
 
-        // Check if product has associated sales
+        // Verificar si el producto tiene ventas asociadas
         var hasVentas = await _db.DetalleVentas.AnyAsync(d => d.ProductoId == id);
         if (hasVentas)
             return Conflict(new { error = "No se puede eliminar el producto porque tiene ventas registradas.", code = "PRODUCTO_HAS_VENTAS" });
@@ -249,7 +258,7 @@ public class ProductosController : ControllerBase
         _db.Productos.Remove(producto);
         await _db.SaveChangesAsync();
 
-        // Req 15.1: Audit log for product deletion
+        // Req 15.1: Registro de auditoría de la eliminación del producto
         var usuarioId = GetUsuarioId();
         await _auditService.RegistrarAsync(
             comercioId,
@@ -264,10 +273,10 @@ public class ProductosController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/tenants/productos/{id}/receta — Get the recipe for an Ensamblado product.
+    /// GET /api/tenants/productos/{id}/receta — Obtiene la receta de un producto Ensamblado.
     /// </summary>
     [HttpGet("{id:int}/receta")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewRecipes)]
     public async Task<IActionResult> GetReceta(int id)
     {
         var comercioId = GetComercioId();
@@ -287,8 +296,8 @@ public class ProductosController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/tenants/productos/{id}/receta — Define or update the recipe for an Ensamblado product.
-    /// Replaces all existing recipe entries with the provided list.
+    /// POST /api/tenants/productos/{id}/receta — Define o actualiza la receta de un producto Ensamblado.
+    /// Reemplaza todas las entradas de receta existentes por la lista recibida.
     /// </summary>
     [HttpPost("{id:int}/receta")]
     [Authorize(Policy = "CanManageProducts")]
@@ -305,7 +314,7 @@ public class ProductosController : ControllerBase
         if (request.Count == 0)
             return BadRequest(new { error = "La receta debe contener al menos un ingrediente.", code = "RECETA_EMPTY" });
 
-        // Validate all ingredients belong to the same comercio
+        // Validar que todos los ingredientes pertenezcan al mismo comercio
         var ingredienteIds = request.Select(r => r.IngredienteId).ToList();
         var validIngredientes = await _db.Productos
             .Where(p => ingredienteIds.Contains(p.Id) && p.ComercioId == comercioId)
@@ -316,14 +325,14 @@ public class ProductosController : ControllerBase
         if (invalidIds.Count > 0)
             return BadRequest(new { error = $"Ingredientes no encontrados o no pertenecen al comercio: {string.Join(", ", invalidIds)}", code = "INVALID_INGREDIENTES" });
 
-        // Remove existing recipe entries
+        // Eliminar las entradas de receta existentes
         var existingReceta = await _db.RecetasProducto
             .Where(r => r.ProductoFinalId == id)
             .ToListAsync();
 
         _db.RecetasProducto.RemoveRange(existingReceta);
 
-        // Add new recipe entries
+        // Agregar las nuevas entradas de receta
         var newReceta = request.Select(r => new RecetaProducto
         {
             ProductoFinalId = id,
@@ -333,7 +342,7 @@ public class ProductosController : ControllerBase
 
         _db.RecetasProducto.AddRange(newReceta);
 
-        // If this product is type Ensamblado or being set as such, ensure TipoArticulo is Ensamblado
+        // Si este producto es de tipo Ensamblado o se establece como tal, asegurar que TipoArticulo sea Ensamblado
         if (producto.TipoArticulo != "Ensamblado")
         {
             producto.TipoArticulo = "Ensamblado";
@@ -348,10 +357,10 @@ public class ProductosController : ControllerBase
     // ── PreciosVolumen Endpoints (Req 8.1, 8.4) ─────────────────────────────────
 
     /// <summary>
-    /// GET /api/tenants/productos/{id}/precios-volumen — List volume price rules for a product.
+    /// GET /api/tenants/productos/{id}/precios-volumen — Lista las reglas de precio por volumen de un producto.
     /// </summary>
     [HttpGet("{id:int}/precios-volumen")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewPreciosVolumen)]
     public async Task<IActionResult> GetPreciosVolumen(int id)
     {
         var comercioId = GetComercioId();
@@ -371,8 +380,8 @@ public class ProductosController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/tenants/productos/{id}/precios-volumen — Create a volume price rule.
-    /// Validates PrecioEspecial >= Producto.PrecioMinimo (Req 8.4).
+    /// POST /api/tenants/productos/{id}/precios-volumen — Crea una regla de precio por volumen.
+    /// Valida que PrecioEspecial >= Producto.PrecioMinimo (Req 8.4).
     /// </summary>
     [HttpPost("{id:int}/precios-volumen")]
     [Authorize(Policy = "CanManageProducts")]
@@ -392,7 +401,7 @@ public class ProductosController : ControllerBase
         if (request.PrecioEspecial <= 0)
             return BadRequest(new { error = "El precio especial debe ser mayor a 0.", code = "INVALID_PRECIO_ESPECIAL" });
 
-        // Req 8.4: PrecioEspecial must not be less than PrecioMinimo
+        // Req 8.4: PrecioEspecial no debe ser menor que PrecioMinimo
         if (request.PrecioEspecial < producto.PrecioMinimo)
             return UnprocessableEntity(new { error = "El precio especial no puede ser inferior al precio mínimo del producto.", code = "PRECIO_BELOW_MINIMUM" });
 
@@ -411,7 +420,7 @@ public class ProductosController : ControllerBase
     }
 
     /// <summary>
-    /// DELETE /api/tenants/productos/{id}/precios-volumen/{reglaId} — Delete a volume price rule.
+    /// DELETE /api/tenants/productos/{id}/precios-volumen/{reglaId} — Elimina una regla de precio por volumen.
     /// </summary>
     [HttpDelete("{id:int}/precios-volumen/{reglaId:int}")]
     [Authorize(Policy = "CanManageProducts")]
@@ -444,7 +453,7 @@ public class ProductosController : ControllerBase
     /// Retorna un diccionario agrupado por ProductoId.
     /// </summary>
     [HttpGet("precios-volumen")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewPreciosVolumen)]
     public async Task<IActionResult> GetAllPreciosVolumen()
     {
         var comercioId = GetComercioId();

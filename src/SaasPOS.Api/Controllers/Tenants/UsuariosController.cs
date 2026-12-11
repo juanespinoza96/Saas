@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain;
@@ -50,18 +51,10 @@ public class UsuariosController : ControllerBase
     /// Solo accesible para usuarios con rol Dueño o Gerente.
     /// </summary>
     [HttpGet("/api/tenants/roles-disponibles")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanManageUsers)]
     public async Task<IActionResult> GetRolesDisponibles()
     {
-        // Verificar que el usuario tiene rol Dueño o Gerente
-        var rolUsuario = User.FindFirstValue("role");
-        if (string.IsNullOrEmpty(rolUsuario) ||
-            (!string.Equals(rolUsuario, "Dueño", StringComparison.OrdinalIgnoreCase) &&
-             !string.Equals(rolUsuario, "Gerente", StringComparison.OrdinalIgnoreCase)))
-        {
-            return StatusCode(403, new { error = "No tiene permisos para consultar los roles disponibles", code = "ACCESS_DENIED" });
-        }
-
+        // El rol (Dueño o Gerente) lo exige la política CanManageUsers; ya no se re-verifica aquí.
         var comercioId = GetComercioId();
 
         try
@@ -80,7 +73,7 @@ public class UsuariosController : ControllerBase
     /// Útil para que el frontend deshabilite el botón "Nuevo Usuario" cuando se alcanza el límite.
     /// </summary>
     [HttpGet("limite")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanManageUsers)]
     public async Task<IActionResult> GetLimiteUsuarios()
     {
         var comercioId = GetComercioId();
@@ -113,10 +106,10 @@ public class UsuariosController : ControllerBase
     }
 
     /// <summary>
-    /// Lists all users for the authenticated commerce.
+    /// Lista todos los usuarios del comercio autenticado.
     /// </summary>
     [HttpGet]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanManageUsers)]
     public async Task<IActionResult> GetAll()
     {
         var comercioId = GetComercioId();
@@ -130,15 +123,20 @@ public class UsuariosController : ControllerBase
     }
 
     /// <summary>
-    /// Creates a new user for the authenticated commerce.
-    /// Validates role permissions, plan user limits,
-    /// and performs secondary validation before INSERT.
+    /// Crea un nuevo usuario para el comercio autenticado.
+    /// Valida los permisos de rol, los límites de usuarios del plan
+    /// y realiza una validación secundaria antes del INSERT.
     /// </summary>
     [HttpPost]
     [Authorize(Policy = "CanManageUsers")]
     public async Task<IActionResult> Create([FromBody] CreateUsuarioRequest request)
     {
         var comercioId = GetComercioId();
+
+        // 0. Política actor/objetivo (en Crear no hay objetivo existente); deniega asignar rol Dueño
+        var denegado = await EvaluarPoliticaAsync(
+            AccionUsuario.Crear, comercioId, string.Empty, 0, request.Rol, false);
+        if (denegado is not null) return denegado;
 
         // 1. Validar que el rol es reconocido por el sistema (Req 3.5)
         if (!RolePlanMapping.EsRolValido(request.Rol))
@@ -181,13 +179,13 @@ public class UsuariosController : ControllerBase
             request = request with { SucursalId = null };
         }
 
-        // 4. Validate user limit
+        // 4. Validar el límite de usuarios
         if (!await _subscriptionGuard.CanAddUserAsync(comercioId, request.SucursalId))
         {
             return StatusCode(403, new { error = "Se ha alcanzado el límite de usuarios del plan.", code = "USER_LIMIT_EXCEEDED" });
         }
 
-        // 5. Validate email uniqueness (global unique index on Email)
+        // 5. Validar la unicidad del email (índice único global sobre Email)
         var emailExists = await _dbContext.Usuarios
             .IgnoreQueryFilters()
             .AnyAsync(u => u.Email == request.Email);
@@ -197,7 +195,7 @@ public class UsuariosController : ControllerBase
             return Conflict(new { error = "El email ya está registrado.", code = "EMAIL_ALREADY_EXISTS" });
         }
 
-        // 6. Secondary validation: re-count active users before INSERT to prevent race conditions
+        // 6. Validación secundaria: recontar usuarios activos antes del INSERT para evitar condiciones de carrera
         var currentCount = await _dbContext.Usuarios
             .IgnoreQueryFilters()
             .CountAsync(u => u.ComercioId == comercioId && u.Activo);
@@ -212,7 +210,7 @@ public class UsuariosController : ControllerBase
             return StatusCode(403, new { error = "No se puede determinar el plan del comercio.", code = "PLAN_NOT_FOUND" });
         }
 
-        // For Empresarial plan, no limit check needed
+        // En el plan Empresarial no se necesita validar el límite
         if (comercio.Plan.Nombre != "Empresarial")
         {
             if (comercio.Plan.Nombre == "Básico")
@@ -224,7 +222,7 @@ public class UsuariosController : ControllerBase
             }
             else if (comercio.Plan.Nombre == "Intermedio")
             {
-                // For Intermedio, limit is per sucursal
+                // En Intermedio, el límite es por sucursal
                 if (request.SucursalId is not null)
                 {
                     var sucursalCount = await _dbContext.Usuarios
@@ -247,10 +245,10 @@ public class UsuariosController : ControllerBase
             }
         }
 
-        // 7. Hash password with BCrypt (work factor >= 12)
+        // 7. Hashear la contraseña con BCrypt (work factor >= 12)
         var passwordHash = AuthService.HashPassword(request.Password);
 
-        // 8. Create user entity
+        // 8. Crear la entidad de usuario
         var usuario = new Usuario
         {
             ComercioId = comercioId,
@@ -265,7 +263,7 @@ public class UsuariosController : ControllerBase
         _dbContext.Usuarios.Add(usuario);
         await _dbContext.SaveChangesAsync();
 
-        // Audit log for user creation
+        // Registro de auditoría de la creación del usuario
         var currentUserId = GetCurrentUserId();
         await _auditService.RegistrarAsync(
             comercioId,
@@ -281,8 +279,8 @@ public class UsuariosController : ControllerBase
     }
 
     /// <summary>
-    /// Updates an existing user (name, email, role, sucursalId).
-    /// Verifies user belongs to authenticated commerce.
+    /// Actualiza un usuario existente (nombre, email, rol, sucursalId).
+    /// Verifica que el usuario pertenezca al comercio autenticado.
     /// </summary>
     [HttpPut("{id:int}")]
     [Authorize(Policy = "CanManageUsers")]
@@ -290,7 +288,7 @@ public class UsuariosController : ControllerBase
     {
         var comercioId = GetComercioId();
 
-        // Verify user belongs to this commerce
+        // Verificar que el usuario pertenece a este comercio
         var usuario = await _dbContext.Usuarios
             .FirstOrDefaultAsync(u => u.Id == id && u.ComercioId == comercioId);
 
@@ -299,8 +297,17 @@ public class UsuariosController : ControllerBase
             return NotFound(new { error = "Usuario no encontrado.", code = "USER_NOT_FOUND" });
         }
 
+        // Política actor/objetivo: CambiarRol si el rol cambia, Editar en caso contrario.
+        // Incluye la protección del único Dueño (CANNOT_CHANGE_OWNER_ROLE, Req 2.4).
+        var cambiaRol = !string.Equals(usuario.Rol, request.Rol, StringComparison.OrdinalIgnoreCase);
+        var denegado = await EvaluarPoliticaAsync(
+            cambiaRol ? AccionUsuario.CambiarRol : AccionUsuario.Editar,
+            comercioId, usuario.Rol, id, cambiaRol ? request.Rol : null,
+            await EsUnicoDuenoAsync(comercioId, usuario));
+        if (denegado is not null) return denegado;
+
         // Si el rol está cambiando, aplicar validaciones de rol
-        if (!string.Equals(usuario.Rol, request.Rol, StringComparison.OrdinalIgnoreCase))
+        if (cambiaRol)
         {
             // Validar que el rol destino es reconocido (Req 3.5)
             if (!RolePlanMapping.EsRolValido(request.Rol))
@@ -310,20 +317,6 @@ public class UsuariosController : ControllerBase
                     error = $"El rol '{request.Rol}' no es válido. Roles válidos: Dueño, Gerente, Supervisor, Cajero, Bodeguero",
                     code = "INVALID_ROLE"
                 });
-            }
-
-            // Validar que si el usuario es el único Dueño, no se puede cambiar su rol (Req 2.4)
-            if (string.Equals(usuario.Rol, "Dueño", StringComparison.OrdinalIgnoreCase))
-            {
-                var esUnicoDueno = await _roleValidator.EsUnicoDuenoAsync(comercioId, id);
-                if (esUnicoDueno)
-                {
-                    return StatusCode(403, new
-                    {
-                        error = "No se puede cambiar el rol del único Dueño del Comercio",
-                        code = "CANNOT_CHANGE_OWNER_ROLE"
-                    });
-                }
             }
 
             // Validar que el rol destino es permitido por el plan (Req 3.3, 3.4)
@@ -345,7 +338,7 @@ public class UsuariosController : ControllerBase
             request = request with { SucursalId = null };
         }
 
-        // If email changed, validate uniqueness
+        // Si el email cambió, validar la unicidad
         if (!string.Equals(usuario.Email, request.Email, StringComparison.OrdinalIgnoreCase))
         {
             var emailExists = await _dbContext.Usuarios
@@ -358,7 +351,7 @@ public class UsuariosController : ControllerBase
             }
         }
 
-        // Capture previous values for audit
+        // Capturar los valores anteriores para auditoría
         var valoresAnteriores = new { usuario.Id, usuario.Nombre, usuario.Email, usuario.Rol, usuario.SucursalId };
 
         usuario.Nombre = request.Nombre;
@@ -368,7 +361,7 @@ public class UsuariosController : ControllerBase
 
         await _dbContext.SaveChangesAsync();
 
-        // Audit log for user update
+        // Registro de auditoría de la actualización del usuario
         var currentUserId = GetCurrentUserId();
         await _auditService.RegistrarAsync(
             comercioId,
@@ -384,8 +377,8 @@ public class UsuariosController : ControllerBase
     }
 
     /// <summary>
-    /// Deactivates a user, invalidates all their active sessions via JTI blocklist,
-    /// and registers the action in LogsAuditoria.
+    /// Desactiva un usuario, invalida todas sus sesiones activas mediante la lista de bloqueo de JTI
+    /// y registra la acción en LogsAuditoria.
     /// Protege al único Dueño contra desactivación (Req 2.3).
     /// </summary>
     [HttpPatch("{id:int}/desactivar")]
@@ -394,7 +387,7 @@ public class UsuariosController : ControllerBase
     {
         var comercioId = GetComercioId();
 
-        // Verify user belongs to this commerce
+        // Verificar que el usuario pertenece a este comercio
         var usuario = await _dbContext.Usuarios
             .FirstOrDefaultAsync(u => u.Id == id && u.ComercioId == comercioId);
 
@@ -403,30 +396,21 @@ public class UsuariosController : ControllerBase
             return NotFound(new { error = "Usuario no encontrado.", code = "USER_NOT_FOUND" });
         }
 
-        // Proteger al único Dueño contra desactivación (Req 2.3)
-        if (string.Equals(usuario.Rol, "Dueño", StringComparison.OrdinalIgnoreCase))
-        {
-            var esUnicoDueno = await _roleValidator.EsUnicoDuenoAsync(comercioId, id);
-            if (esUnicoDueno)
-            {
-                return StatusCode(403, new
-                {
-                    error = "No se puede eliminar al único Dueño del Comercio",
-                    code = "CANNOT_REMOVE_OWNER"
-                });
-            }
-        }
+        // Política actor/objetivo; incluye la protección del único Dueño (CANNOT_REMOVE_OWNER, Req 2.3)
+        var denegado = await EvaluarPoliticaAsync(
+            AccionUsuario.Desactivar, comercioId, usuario.Rol, id, null, await EsUnicoDuenoAsync(comercioId, usuario));
+        if (denegado is not null) return denegado;
 
-        // Set Activo = false
+        // Establecer Activo = false
         usuario.Activo = false;
 
-        // Invalidate all active sessions for this user
+        // Invalidar todas las sesiones activas de este usuario
         _jtiBlocklist.BlockAllForUser(id);
 
         // Invalidar cache de estado activo para que el middleware lo rechace inmediatamente
         _memoryCache.Remove($"user_active_{id}");
 
-        // Register in LogsAuditoria via IAuditService
+        // Registrar en LogsAuditoria mediante IAuditService
         var currentUserId = GetCurrentUserId();
         await _dbContext.SaveChangesAsync();
 
@@ -460,6 +444,11 @@ public class UsuariosController : ControllerBase
         {
             return NotFound(new { error = "Usuario no encontrado.", code = "USER_NOT_FOUND" });
         }
+
+        // Política actor/objetivo antes de cualquier otra validación o modificación
+        var denegado = await EvaluarPoliticaAsync(
+            AccionUsuario.Activar, comercioId, usuario.Rol, id, null, await EsUnicoDuenoAsync(comercioId, usuario));
+        if (denegado is not null) return denegado;
 
         if (usuario.Activo)
         {
@@ -507,17 +496,10 @@ public class UsuariosController : ControllerBase
     /// Solo accesible para roles Dueño y Gerente.
     /// </summary>
     [HttpPatch("{id:int}/zona-horaria")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanManageUsers)]
     public async Task<IActionResult> ActualizarZonaHoraria(int id, [FromBody] UpdateZonaHorariaRequest request)
     {
-        // Verificar que el usuario tiene rol Dueño o Gerente
-        var rolUsuario = User.FindFirstValue("role");
-        if (string.IsNullOrEmpty(rolUsuario) ||
-            (!string.Equals(rolUsuario, "Dueño", StringComparison.OrdinalIgnoreCase) &&
-             !string.Equals(rolUsuario, "Gerente", StringComparison.OrdinalIgnoreCase)))
-        {
-            return StatusCode(403, new { error = "No tiene permisos para actualizar la zona horaria", code = "ACCESS_DENIED" });
-        }
+        // El rol (Dueño o Gerente) lo exige la política CanManageUsers; ya no se re-verifica aquí.
 
         // Validar que la zona horaria sea IANA reconocida
         if (string.IsNullOrWhiteSpace(request.ZonaHoraria) || !_timezoneService.IsValidTimeZone(request.ZonaHoraria))
@@ -556,6 +538,51 @@ public class UsuariosController : ControllerBase
 
         return Ok(new { usuario.Id, usuario.Nombre, usuario.Email, usuario.Rol, usuario.SucursalId, usuario.Activo, usuario.ZonaHoraria });
     }
+
+    /// <summary>
+    /// Evalúa la política actor/objetivo. Si deniega, registra 'DenegarAccionUsuario' en auditoría
+    /// y devuelve la respuesta 403 con el código estable; si permite, devuelve null.
+    /// No modifica datos de usuarios.
+    /// </summary>
+    private async Task<IActionResult?> EvaluarPoliticaAsync(
+        AccionUsuario accion, int comercioId,
+        string rolObjetivo, int idObjetivo, string? rolNuevo, bool objetivoEsUnicoDueno)
+    {
+        var idActor = GetCurrentUserId();
+        var rolActor = User.FindFirstValue("role") ?? string.Empty;
+
+        var decision = UsuarioPermisosPolicy.Evaluar(
+            accion, rolActor, idActor, rolObjetivo, idObjetivo, rolNuevo, objetivoEsUnicoDueno);
+
+        if (decision.Permitido)
+            return null;
+
+        // Registrar la denegación con código, actor y objetivo
+        await _auditService.RegistrarAsync(
+            comercioId,
+            idActor,
+            "DenegarAccionUsuario",
+            "Usuarios",
+            idObjetivo > 0 ? idObjetivo.ToString() : string.Empty,
+            null,
+            new
+            {
+                Codigo = decision.Codigo,
+                Accion = accion.ToString(),
+                ActorId = idActor,
+                ActorRol = rolActor,
+                ObjetivoId = idObjetivo > 0 ? idObjetivo : (int?)null,
+                ObjetivoRol = string.IsNullOrEmpty(rolObjetivo) ? null : rolObjetivo,
+                RolNuevo = rolNuevo
+            });
+
+        return StatusCode(403, new { error = decision.Mensaje, code = decision.Codigo });
+    }
+
+    /// <summary>Indica si el usuario objetivo es el único Dueño activo del comercio.</summary>
+    private async Task<bool> EsUnicoDuenoAsync(int comercioId, Usuario usuario) =>
+        string.Equals(usuario.Rol, "Dueño", StringComparison.OrdinalIgnoreCase)
+        && await _roleValidator.EsUnicoDuenoAsync(comercioId, usuario.Id);
 
     private int GetComercioId() =>
         _tenantContext.ComercioId

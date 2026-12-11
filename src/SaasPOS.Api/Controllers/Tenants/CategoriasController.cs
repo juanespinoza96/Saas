@@ -30,6 +30,7 @@ public class CategoriasController : ControllerBase
     /// GET /api/tenants/categorias — List categorías for the authenticated comercio.
     /// </summary>
     [HttpGet]
+    // Justificación: categorías del comercio, dato de configuración no sensible usado por varios roles (POS, inventario).
     [Authorize(Policy = "TenantAccess")]
     public async Task<IActionResult> GetAll()
     {
@@ -91,6 +92,7 @@ public class CategoriasController : ControllerBase
     /// GET /api/tenants/categorias/{id}/atributos — List atributos for a categoría.
     /// </summary>
     [HttpGet("{id:int}/atributos")]
+    // Justificación: atributos dinámicos de la categoría, dato de configuración no sensible necesario para mostrar productos en varios roles.
     [Authorize(Policy = "TenantAccess")]
     public async Task<IActionResult> GetAtributos(int id)
     {

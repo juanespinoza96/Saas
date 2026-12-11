@@ -81,6 +81,7 @@ public class FacturacionSRIController : ControllerBase
     /// GET /api/tenants/ventas/{id}/estado-sri — Query SRI authorization status.
     /// </summary>
     [HttpGet("{id:int}/estado-sri")]
+    // Justificación: estado SRI de una venta del comercio; solo lectura, sin datos sensibles, consultado desde varios roles.
     [Authorize(Policy = "TenantAccess")]
     public async Task<IActionResult> ConsultarEstadoSRI(int id)
     {

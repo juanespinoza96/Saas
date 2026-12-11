@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
 
@@ -7,11 +8,12 @@ namespace SaasPOS.Api.Controllers.Tenants;
 
 /// <summary>
 /// Controller para consultar las zonas horarias disponibles en el sistema.
-/// No requiere autenticación (AllowAnonymous).
+/// Requiere autenticación con cualquier rol del tenant (política TenantAccess).
 /// </summary>
 [ApiController]
 [Route("api/tenants/timezones")]
-[AllowAnonymous]
+// Catálogo de zonas horarias: no es sensible, pero exige autenticación (cualquier rol del tenant).
+[Authorize(Policy = Policies.TenantAccess)]
 public class TimezonesController : ControllerBase
 {
     private readonly ITimezoneService _timezoneService;
