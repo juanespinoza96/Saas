@@ -1,7 +1,10 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SaasPOS.Api.Security;
+using SaasPOS.Application.Helpers;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
+using System.Security.Claims;
 
 namespace SaasPOS.Api.Controllers.Tenants;
 
@@ -31,12 +34,13 @@ public class NotificacionesController : ControllerBase
     /// Req 14.2: Shows count of unread notifications.
     /// </summary>
     [HttpGet]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewNotificaciones)]
     public async Task<IActionResult> GetPendientes()
     {
         var comercioId = GetComercioId();
 
-        var notificaciones = await _notificationService.GetNotificacionesPendientesAsync(comercioId);
+        var notificaciones = await _notificationService.GetNotificacionesPendientesAsync(
+            comercioId, FiltroNotificaciones.TiposVisiblesPara(GetRol()));
 
         var response = new NotificacionListResponse(
             notificaciones.Select(n => new NotificacionResponse(
@@ -60,23 +64,27 @@ public class NotificacionesController : ControllerBase
     /// Req 14.4: Verifies ComercioId for cross-tenant isolation.
     /// </summary>
     [HttpPatch("{id:int}/leer")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewNotificaciones)]
     public async Task<IActionResult> MarcarLeida(int id)
     {
         var comercioId = GetComercioId();
 
         try
         {
-            await _notificationService.MarcarLeidaAsync(id, comercioId);
+            await _notificationService.MarcarLeidaAsync(id, comercioId, FiltroNotificaciones.TiposVisiblesPara(GetRol()));
             return NoContent();
         }
         catch (InvalidOperationException ex)
         {
-            return NotFound(new { error = ex.Message, code = "NOTIFICACION_NOT_FOUND" });
+            return NotFound(new { error = ex.Message, code = "NOT_FOUND" });
         }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    /// <summary>Rol del usuario autenticado según el claim del token.</summary>
+    private string? GetRol() =>
+        User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role");
 
     private int GetComercioId() =>
         _tenantContext.ComercioId

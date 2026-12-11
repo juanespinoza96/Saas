@@ -1,4 +1,4 @@
-namespace SaasPOS.Api.Security;
+﻿namespace SaasPOS.Api.Security;
 
 /// <summary>
 /// Nombres de políticas de autorización (fuente única).
@@ -32,6 +32,8 @@ public static class Policies
     public const string CanViewCatalog = "CanViewCatalog";
     /// <summary>Dueño, Gerente, Cajero (el Bodeguero no ve precios).</summary>
     public const string CanViewPreciosVolumen = "CanViewPreciosVolumen";
+    /// <summary>Todos los roles del tenant; el contenido se filtra por rol y tipo (FiltroNotificaciones).</summary>
+    public const string CanViewNotificaciones = "CanViewNotificaciones";
     /// <summary>
     /// Cualquier usuario autenticado, sin exigir rol ni plan. Equivale al [Authorize] sin política
     /// que usaban change-password, change-password-voluntary, refresh y logout.

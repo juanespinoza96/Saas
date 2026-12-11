@@ -269,9 +269,9 @@ public class BillingService : IBillingService
                 // Determinar si corresponde crear notificación
                 string? tipoNotificacion = diasRestantes switch
                 {
-                    5 => "Trial por Expirar",
-                    2 => "Trial Urgente",
-                    0 => "Trial Expirado",
+                    5 => TiposNotificacion.TrialPorExpirar,
+                    2 => TiposNotificacion.TrialUrgente,
+                    0 => TiposNotificacion.TrialExpirado,
                     _ => null
                 };
 
@@ -283,9 +283,9 @@ public class BillingService : IBillingService
                     {
                         var mensaje = tipoNotificacion switch
                         {
-                            "Trial por Expirar" => $"Su prueba gratuita para {razonSocial} expira en {diasRestantes} días. Contacte al administrador para adquirir un plan.",
-                            "Trial Urgente" => $"Su prueba gratuita para {razonSocial} expira en {diasRestantes} días. Contacte al administrador de inmediato para no perder acceso.",
-                            "Trial Expirado" => $"La prueba gratuita para {razonSocial} ha expirado. Contacte al administrador para adquirir un plan y recuperar el acceso.",
+                            TiposNotificacion.TrialPorExpirar => $"Su prueba gratuita para {razonSocial} expira en {diasRestantes} días. Contacte al administrador para adquirir un plan.",
+                            TiposNotificacion.TrialUrgente => $"Su prueba gratuita para {razonSocial} expira en {diasRestantes} días. Contacte al administrador de inmediato para no perder acceso.",
+                            TiposNotificacion.TrialExpirado => $"La prueba gratuita para {razonSocial} ha expirado. Contacte al administrador para adquirir un plan y recuperar el acceso.",
                             _ => string.Empty
                         };
 

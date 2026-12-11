@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SaasPOS.Api.Extensions;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Helpers;
 using SaasPOS.Application.Interfaces;
@@ -503,7 +504,7 @@ public class VentasController : ControllerBase
     /// Req 4.7: Valida el toggle consultando ConfiguracionesSucursal de la sucursal del Cajero.
     /// </summary>
     [HttpGet]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewVentas)]
     public async Task<IActionResult> GetAll([FromQuery] int? sucursalId, [FromQuery] DateTime? desde, [FromQuery] DateTime? hasta)
     {
         var comercioId = GetComercioId();
@@ -577,9 +578,12 @@ public class VentasController : ControllerBase
 
     /// <summary>
     /// GET /api/tenants/ventas/{id} — Obtiene el detalle de una venta con sus líneas.
+    /// Req 6.11: Dueño, Gerente y Supervisor leen cualquier venta del comercio.
+    /// Req 6.12: el Cajero solo lee las ventas que registró; una ajena responde 404 NOT_FOUND y se audita.
+    /// Req 6.13: la regla del Cajero no depende de MostrarVentasAlCajero (el POS imprime el ticket tras vender).
     /// </summary>
     [HttpGet("{id:int}")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewVentas)]
     public async Task<IActionResult> GetById(int id)
     {
         var comercioId = GetComercioId();
@@ -590,8 +594,39 @@ public class VentasController : ControllerBase
                 .ThenInclude(d => d.Producto)
             .FirstOrDefaultAsync();
 
+        var rol = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role");
+        var esCajero = rol == "Cajero";
+
         if (venta is null)
-            return NotFound(new { error = "Venta no encontrada.", code = "VENTA_NOT_FOUND" });
+        {
+            // Al Cajero se le responde igual que ante una venta ajena, para no revelar su existencia.
+            return NotFound(esCajero
+                ? new { error = "Venta no encontrada.", code = "NOT_FOUND" }
+                : new { error = "Venta no encontrada.", code = "VENTA_NOT_FOUND" });
+        }
+
+        // Req 6.12: el Cajero solo accede a las ventas que él registró.
+        if (esCajero)
+        {
+            var actorId = GetUsuarioId();
+            if (venta.UsuarioId != actorId)
+            {
+                await _auditService.RegistrarAsync(
+                    comercioId,
+                    actorId,
+                    "AccesoDenegado",
+                    "Ventas",
+                    venta.Id.ToString(),
+                    null,
+                    new
+                    {
+                        Motivo = "Cajero intentó leer una venta registrada por otro usuario",
+                        VentaId = venta.Id
+                    });
+
+                return NotFound(new { error = "Venta no encontrada.", code = "NOT_FOUND" });
+            }
+        }
 
         var configSucursal = await _db.ConfiguracionesSucursal
             .FirstOrDefaultAsync(cs => cs.SucursalId == venta.SucursalId);

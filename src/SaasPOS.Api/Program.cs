@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -205,6 +205,10 @@ builder.Services.AddAuthorization(options =>
 
     options.AddPolicy(Policies.CanViewPreciosVolumen, policy =>
         policy.RequireRole("Dueño", "Gerente", "Cajero"));
+
+    // Notificaciones: todos los roles del tenant; el filtro por tipo y rol lo aplica el controlador
+    options.AddPolicy(Policies.CanViewNotificaciones, policy =>
+        policy.RequireRole("Dueño", "Gerente", "Supervisor", "Cajero", "Bodeguero"));
 
     // Solo autenticación (cualquier rol): endpoints de sesión y cambio de contraseña
     options.AddPolicy(Policies.Authenticated, policy =>
