@@ -16,7 +16,7 @@ public sealed class DockerAvailableFactAttribute : FactAttribute
         }
     }
 
-    private static bool IsDockerAvailable()
+    internal static bool IsDockerAvailable()
     {
         try
         {
