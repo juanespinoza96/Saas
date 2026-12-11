@@ -7,8 +7,15 @@ import { AvisoTemprano } from '../components/sesion/AvisoTemprano'
 import { ModalConfirmacion } from '../components/sesion/ModalConfirmacion'
 import { BloqueoTotal } from '../components/sesion/BloqueoTotal'
 import { api } from '../lib/api'
+import type { PlanName, PlanStatus } from '../config/routeAccess'
+
+const PLANES_VALIDOS: readonly string[] = ['Básico', 'Intermedio', 'Empresarial']
 
 interface AuthContextValue extends AuthState {
+  // Plan del comercio leído de GET /api/tenants/configuracion (no viene en el JWT).
+  plan: PlanName | null
+  // 'loading' mientras se consulta; 'unknown' si falló o el valor no es válido.
+  planStatus: PlanStatus
   login: (token: string) => void
   logout: () => void
   hasRole: (role: UserRole | UserRole[]) => boolean
@@ -41,17 +48,52 @@ function getInitialState(): AuthState {
       if (claims && claims.exp * 1000 > Date.now()) {
         return { token, claims, isAuthenticated: true }
       }
-      // Token expired, clean up
+      // Token expirado, se limpia
       localStorage.removeItem(AUTH_TOKEN_KEY)
     }
   } catch {
-    // localStorage not available
+    // localStorage no disponible
   }
   return { token: null, claims: null, isAuthenticated: false }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>(getInitialState)
+  const [plan, setPlan] = useState<PlanName | null>(null)
+  const [planStatus, setPlanStatus] = useState<PlanStatus>('loading')
+
+  // Carga el plan al autenticarse; se relee solo al cambiar de usuario/comercio.
+  const userKey = state.isAuthenticated ? `${state.claims?.comercio_id}:${state.claims?.sub}` : null
+  useEffect(() => {
+    if (!userKey) {
+      setPlan(null)
+      setPlanStatus('loading')
+      return
+    }
+    let cancelado = false
+    setPlanStatus('loading')
+    api
+      .get<{ planNivel?: string }>('/api/tenants/configuracion')
+      .then((config) => {
+        if (cancelado) return
+        const nivel = config?.planNivel
+        if (nivel && PLANES_VALIDOS.includes(nivel)) {
+          setPlan(nivel as PlanName)
+          setPlanStatus('ready')
+        } else {
+          setPlan(null)
+          setPlanStatus('unknown')
+        }
+      })
+      .catch(() => {
+        if (cancelado) return
+        setPlan(null)
+        setPlanStatus('unknown')
+      })
+    return () => {
+      cancelado = true
+    }
+  }, [userKey])
 
   const login = useCallback((token: string) => {
     const claims = decodeToken(token)
@@ -61,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(AUTH_TOKEN_KEY, token)
     } catch {
-      // localStorage not available
+      // localStorage no disponible
     }
     setState({ token, claims, isAuthenticated: true })
   }, [])
@@ -70,9 +112,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.removeItem(AUTH_TOKEN_KEY)
     } catch {
-      // localStorage not available
+      // localStorage no disponible
     }
-    // Limpiar cache de API para evitar datos stale entre sesiones
+    // Limpiar caché de API para evitar datos obsoletos entre sesiones
     api.clearCache()
     setState({ token: null, claims: null, isAuthenticated: false })
   }, [])
@@ -135,6 +177,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         ...state,
+        plan,
+        planStatus,
         login,
         logout,
         hasRole,
