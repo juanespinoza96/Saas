@@ -97,7 +97,7 @@ describe('routeAccess - cobertura del router', () => {
   it('cada ruta declarada en router/routes.tsx tiene entrada en el registro', () => {
     const fuente = readFileSync(resolve(__dirname, '../router/routes.tsx'), 'utf-8')
     const declaradas = [...fuente.matchAll(/path="([^"]+)"/g)]
-      .map((m) => m[1])
+      .map((m) => m[1] ?? '')
       .filter((p) => p !== '*' && p !== '/' && !(PUBLIC_PATHS as readonly string[]).includes(p))
     expect(declaradas.length).toBeGreaterThan(0)
     const registradas = new Set(routeAccess.map((e) => e.path))
