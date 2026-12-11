@@ -34,6 +34,14 @@ public static class Policies
     public const string CanViewPreciosVolumen = "CanViewPreciosVolumen";
     /// <summary>Todos los roles del tenant; el contenido se filtra por rol y tipo (FiltroNotificaciones).</summary>
     public const string CanViewNotificaciones = "CanViewNotificaciones";
+    /// <summary>Dueño, Gerente: aprobar, rechazar y consultar solicitudes de recuperación de contraseña.</summary>
+    public const string CanManagePasswordRecovery = "CanManagePasswordRecovery";
+    /// <summary>Solo Dueño: estado del servicio de IA.</summary>
+    public const string CanViewAIHealth = "CanViewAIHealth";
+    /// <summary>Todos los roles del tenant: lectura de la configuración de la sucursal (el POS la necesita para operar).</summary>
+    public const string CanViewConfiguracion = "CanViewConfiguracion";
+    /// <summary>Solo Dueño: zona horaria por defecto del comercio.</summary>
+    public const string CanUpdateZonaHorariaDefecto = "CanUpdateZonaHorariaDefecto";
     /// <summary>
     /// Cualquier usuario autenticado, sin exigir rol ni plan. Equivale al [Authorize] sin política
     /// que usaban change-password, change-password-voluntary, refresh y logout.

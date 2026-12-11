@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Infrastructure.Data;
@@ -40,6 +41,8 @@ public class ConfiguracionController : ControllerBase
     /// Resolves sucursalId from: 1) query param, 2) JWT claim, 3) primera sucursal del comercio (fallback para Dueño).
     /// </summary>
     [HttpGet]
+    // Lectura abierta a todos los roles del comercio: el POS necesita la configuración para operar.
+    [Authorize(Policy = Policies.CanViewConfiguracion)]
     public async Task<IActionResult> Get([FromQuery] int? sucursalId)
     {
         var comercioId = _tenantContext.ComercioId;
@@ -101,6 +104,8 @@ public class ConfiguracionController : ControllerBase
     /// Only Gerente and Dueño can write. Gerente can only modify their assigned branch.
     /// </summary>
     [HttpPut("{sucursalId:int}")]
+    // Dueño y Gerente; la restricción del Gerente a su sucursal se valida en el cuerpo.
+    [Authorize(Policy = Policies.CanManageConfig)]
     public async Task<IActionResult> Update(int sucursalId, [FromBody] UpdateConfiguracionSucursalRequest request)
     {
         // Validate sucursalId > 0
@@ -148,6 +153,7 @@ public class ConfiguracionController : ControllerBase
     /// Solo el Dueño puede ejecutar esta acción. Acepta NULL/vacío para eliminar la zona por defecto.
     /// </summary>
     [HttpPatch("zona-horaria-defecto")]
+    [Authorize(Policy = Policies.CanUpdateZonaHorariaDefecto)]
     public async Task<IActionResult> UpdateZonaHorariaDefecto([FromBody] UpdateZonaHorariaDefectoRequest request)
     {
         // Solo el Dueño puede modificar la zona horaria por defecto del comercio

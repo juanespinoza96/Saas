@@ -178,7 +178,7 @@ public class AIController : ControllerBase
     /// Requiere rol Dueño exclusivamente.
     /// </summary>
     [HttpGet("health")]
-    [Authorize(Roles = "Dueño")]
+    [Authorize(Policy = Policies.CanViewAIHealth)]
     public async Task<IActionResult> Health()
     {
         // Req 3.8: En producción, deshabilitar endpoints de diagnóstico detallado.

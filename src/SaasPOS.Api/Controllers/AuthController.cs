@@ -145,7 +145,7 @@ public class AuthController : ControllerBase
     /// para que el aprobador la comunique al solicitante (Req 4.6).
     /// </summary>
     [HttpPost("password-recovery/approve/{requestId:int}")]
-    [Authorize(Roles = "Dueño,Gerente")]
+    [Authorize(Policy = Policies.CanManagePasswordRecovery)]
     public async Task<IActionResult> ApprovePasswordRecovery(int requestId)
     {
         var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -188,7 +188,7 @@ public class AuthController : ControllerBase
     /// si el claim del aprobador no es válido, 401.
     /// </summary>
     [HttpGet("password-recovery/pending")]
-    [Authorize(Roles = "Dueño,Gerente")]
+    [Authorize(Policy = Policies.CanManagePasswordRecovery)]
     public async Task<IActionResult> GetPendingRecoveries()
     {
         var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -210,7 +210,7 @@ public class AuthController : ControllerBase
     /// correspondiente. Una temporal expirada o borrada nunca se entrega descifrada (410).
     /// </summary>
     [HttpGet("password-recovery/{requestId:int}/temp-password")]
-    [Authorize(Roles = "Dueño,Gerente")]
+    [Authorize(Policy = Policies.CanManagePasswordRecovery)]
     public async Task<IActionResult> GetTempPassword(int requestId)
     {
         var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -252,7 +252,7 @@ public class AuthController : ControllerBase
     /// Mapea el resultado a 200, 400 (motivo vacío/faltante), 403 (jerarquía/comercio) o 404 (no existe).
     /// </summary>
     [HttpPost("password-recovery/reject/{requestId:int}")]
-    [Authorize(Roles = "Dueño,Gerente")]
+    [Authorize(Policy = Policies.CanManagePasswordRecovery)]
     public async Task<IActionResult> RejectPasswordRecovery(int requestId, [FromBody] RejectRecoveryRequest request)
     {
         var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)

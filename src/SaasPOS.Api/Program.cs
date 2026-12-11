@@ -210,6 +210,19 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(Policies.CanViewNotificaciones, policy =>
         policy.RequireRole("Dueño", "Gerente", "Supervisor", "Cajero", "Bodeguero"));
 
+    // Migración de endpoints con Roles = "..." o solo TenantAccess: mismos roles efectivos que antes
+    options.AddPolicy(Policies.CanManagePasswordRecovery, policy =>
+        policy.RequireRole("Dueño", "Gerente"));
+
+    options.AddPolicy(Policies.CanViewAIHealth, policy =>
+        policy.RequireRole("Dueño"));
+
+    options.AddPolicy(Policies.CanViewConfiguracion, policy =>
+        policy.RequireRole("Dueño", "Gerente", "Supervisor", "Cajero", "Bodeguero"));
+
+    options.AddPolicy(Policies.CanUpdateZonaHorariaDefecto, policy =>
+        policy.RequireRole("Dueño"));
+
     // Solo autenticación (cualquier rol): endpoints de sesión y cambio de contraseña
     options.AddPolicy(Policies.Authenticated, policy =>
         policy.RequireAuthenticatedUser());
