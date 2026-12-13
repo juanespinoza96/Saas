@@ -125,13 +125,13 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     /// Generates a valid JWT token for a specific user with the given role and comercio.
     /// Incluye claim 'iat' para que JtiValidationMiddleware pueda verificar bloqueos a nivel de usuario.
     /// </summary>
-    protected string GenerateTestToken(int usuarioId, int comercioId, string role)
+    protected string GenerateTestToken(int usuarioId, int comercioId, string role, int? sucursalId = null)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(JwtSecretKey));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
         var now = DateTime.UtcNow;
-        var claims = new[]
+        var claims = new List<Claim>
         {
             new Claim("sub", usuarioId.ToString()),
             new Claim("comercio_id", comercioId.ToString()),
@@ -139,6 +139,9 @@ public abstract class IntegrationTestBase : IAsyncLifetime
             new Claim("jti", Guid.NewGuid().ToString()),
             new Claim("iat", new DateTimeOffset(now).ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64)
         };
+        // Claim opcional de sucursal (lo usa el chequeo de visibilidad de ventas del Cajero)
+        if (sucursalId.HasValue)
+            claims.Add(new Claim("sucursal_id", sucursalId.Value.ToString()));
 
         var token = new JwtSecurityToken(
             issuer: JwtIssuer,
@@ -154,9 +157,9 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     /// <summary>
     /// Sets the authorization header with a valid JWT for the given user context.
     /// </summary>
-    protected void AuthenticateAs(int usuarioId, int comercioId, string role)
+    protected void AuthenticateAs(int usuarioId, int comercioId, string role, int? sucursalId = null)
     {
-        var token = GenerateTestToken(usuarioId, comercioId, role);
+        var token = GenerateTestToken(usuarioId, comercioId, role, sucursalId);
         Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
 

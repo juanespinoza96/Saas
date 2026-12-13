@@ -279,15 +279,15 @@ describe('Bug Condition Exploration — Ticket visible al imprimir (Property 1)'
     const cssSinComentarios = printCss.replace(/\/\*[\s\S]*?\*\//g, '')
     const bloque = /@media\s+print\s*\{([\s\S]*)\}\s*$/.exec(cssSinComentarios.trim())
     expect(bloque).not.toBeNull()
-    const cuerpo = (bloque as RegExpExecArray)[1]
+    const cuerpo = (bloque as RegExpExecArray)[1] ?? ''
 
     // Extrae declaraciones de la regla cuyo selector coincide exactamente
     const declaraciones = (selectorRegex: RegExp): string | null => {
       const re = /([^{}]+)\{([^{}]*)\}/g
       let m: RegExpExecArray | null
       while ((m = re.exec(cuerpo)) !== null) {
-        const selector = m[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()
-        if (selectorRegex.test(selector)) return m[2]
+        const selector = (m[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()
+        if (selectorRegex.test(selector)) return m[2] ?? null
       }
       return null
     }

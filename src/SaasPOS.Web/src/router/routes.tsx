@@ -2,6 +2,7 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import { AppLayout } from '../components/layout/AppLayout'
 import { ProtectedRoute } from './ProtectedRoute'
 import { RequirePasswordChangeGuard } from './RequirePasswordChangeGuard'
+import { RoleRouteGuard } from './RoleRouteGuard'
 
 // Pages
 import { LoginPage } from '../pages/LoginPage'
@@ -44,6 +45,9 @@ export function AppRoutes() {
         {/* Guard de cambio obligatorio: si el Claim_Cambio está activo, fuerza
             /cambiar-password y bloquea el resto de rutas protegidas (Req 9.1, 9.2). */}
         <Route element={<RequirePasswordChangeGuard />}>
+          {/* Guard de rol y plan (deny-by-default): una sola declaración cubre
+              todas las rutas hijas de AppLayout (Req 2.3, 2.4, 2.8). */}
+          <Route element={<RoleRouteGuard />}>
           <Route element={<AppLayout />}>
             <Route path="/dashboard" element={<DashboardPage />} />
           <Route
@@ -98,6 +102,7 @@ export function AppRoutes() {
               path="/chat-ia"
               element={<ChatIAPage />}
             />
+          </Route>
           </Route>
         </Route>
       </Route>

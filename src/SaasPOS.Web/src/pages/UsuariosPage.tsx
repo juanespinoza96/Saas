@@ -14,6 +14,7 @@ import { Modal } from '../components/ui/Modal'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { RolSelect } from '../components/ui/RolSelect'
 import { ResponsiveTable } from '../components/ui/ResponsiveTable'
+import { evaluar as evaluarUsuario, type AccionUsuario } from '../lib/usuarioPermisos'
 
 interface Usuario {
   id: string
@@ -120,16 +121,20 @@ function mensajeErrorAccion(error: unknown, accion: 'aprobar' | 'rechazar'): str
 }
 
 /**
- * Usuarios page.
- * CRUD for tenant users with role management, inline validation (Req 21.13),
- * modal forms (Req 21.9), and confirmation before deactivation (Req 21.15, 4.6).
+ * Página de usuarios.
+ * CRUD de usuarios del comercio con gestión de roles, validación en línea (Req 21.13),
+ * formularios modales (Req 21.9) y confirmación antes de desactivar (Req 21.15, 4.6).
  *
  * Incluye además la sección "Solicitudes de recuperación" visible solo para
  * Dueño/Gerente (Req 12.1, 12.2), con tarjetas por solicitud y estados por
  * color en modo claro/oscuro (Req 12.3, 12.11, 12.12, 12.13).
  */
 export function UsuariosPage() {
-  const { hasRole } = useAuth()
+  const { hasRole, claims } = useAuth()
+
+  // Actor actual para las reglas de UX (el backend sigue siendo la autoridad)
+  const rolActor = claims?.role ?? (hasRole(['Dueño']) ? 'Dueño' : hasRole(['Gerente']) ? 'Gerente' : '')
+  const idActor = claims?.sub ?? ''
 
   // Solo Dueño y Gerente pueden ver la bandeja de recuperación (Req 12.1, 12.2)
   const puedeVerRecuperaciones = hasRole(['Dueño', 'Gerente'])
@@ -145,12 +150,12 @@ export function UsuariosPage() {
   const [filtroEstado, setFiltroEstado] = useState<'todos' | 'activos' | 'inactivos'>('todos')
   const [filtroSucursal, setFiltroSucursal] = useState<string>('todas')
 
-  // Modal state
+  // Estado del modal
   const [showModal, setShowModal] = useState(false)
   const [editingUser, setEditingUser] = useState<Usuario | null>(null)
   const [saving, setSaving] = useState(false)
 
-  // Form fields
+  // Campos del formulario
   const [nombre, setNombre] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -161,11 +166,11 @@ export function UsuariosPage() {
   // Estado para rastrear si los roles cargaron correctamente (creación y edición)
   const [rolesLoaded, setRolesLoaded] = useState(false)
 
-  // Deactivation confirmation
+  // Confirmación de desactivación
   const [deactivateTarget, setDeactivateTarget] = useState<Usuario | null>(null)
   const [deactivating, setDeactivating] = useState(false)
 
-  // Activation confirmation
+  // Confirmación de activación
   const [activateTarget, setActivateTarget] = useState<Usuario | null>(null)
   const [activating, setActivating] = useState(false)
 
@@ -439,7 +444,7 @@ export function UsuariosPage() {
       setShowModal(false)
       await fetchData()
     } catch {
-      // Save failed
+      // Error al guardar
     } finally {
       setSaving(false)
     }
@@ -454,7 +459,7 @@ export function UsuariosPage() {
       setDeactivateTarget(null)
       await fetchData()
     } catch {
-      // Deactivation failed
+      // Error al desactivar
     } finally {
       setDeactivating(false)
     }
@@ -469,7 +474,7 @@ export function UsuariosPage() {
       setActivateTarget(null)
       await fetchData()
     } catch {
-      // Activation failed
+      // Error al activar
     } finally {
       setActivating(false)
     }
@@ -497,6 +502,21 @@ export function UsuariosPage() {
     if (!id) return '—'
     const suc = sucursales.find(s => String(s.id) === String(id))
     return suc?.nombre ?? '—'
+  }
+
+  // Dueños activos: permite saber si un usuario es el único Dueño
+  const duenosActivos = usuarios.filter(u => u.activo && u.rol === 'Dueño')
+
+  /** Evalúa una acción sobre un usuario con la réplica de UsuarioPermisosPolicy. */
+  function permitido(accion: AccionUsuario, user: Usuario): boolean {
+    return evaluarUsuario({
+      accion,
+      rolActor,
+      idActor,
+      rolObjetivo: user.rol,
+      idObjetivo: String(user.id),
+      objetivoEsUnicoDueno: duenosActivos.length === 1 && duenosActivos[0]?.id === user.id,
+    }).permitido
   }
 
   if (loading) {
@@ -568,7 +588,7 @@ export function UsuariosPage() {
         </div>
       </div>
 
-      {/* Users table */}
+      {/* Tabla de usuarios */}
       <div className="bg-white dark:bg-dark-surface rounded-lg shadow overflow-hidden">
         <ResponsiveTable>
           <table className="w-full text-sm text-left">
@@ -623,29 +643,35 @@ export function UsuariosPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex gap-2">
-                        <Button
-                          variant="edit"
-                          className="text-xs px-2 py-1"
-                          onClick={() => openEditModal(user)}
-                        >
-                          Editar
-                        </Button>
+                        {permitido('Editar', user) && (
+                          <Button
+                            variant="edit"
+                            className="text-xs px-2 py-1"
+                            onClick={() => openEditModal(user)}
+                          >
+                            Editar
+                          </Button>
+                        )}
                         {user.activo ? (
-                          <Button
-                            variant="danger"
-                            className="text-xs px-2 py-1"
-                            onClick={() => setDeactivateTarget(user)}
-                          >
-                            Desactivar
-                          </Button>
+                          permitido('Desactivar', user) && (
+                            <Button
+                              variant="danger"
+                              className="text-xs px-2 py-1"
+                              onClick={() => setDeactivateTarget(user)}
+                            >
+                              Desactivar
+                            </Button>
+                          )
                         ) : (
-                          <Button
-                            variant="confirm"
-                            className="text-xs px-2 py-1"
-                            onClick={() => setActivateTarget(user)}
-                          >
-                            Activar
-                          </Button>
+                          permitido('Activar', user) && (
+                            <Button
+                              variant="confirm"
+                              className="text-xs px-2 py-1"
+                              onClick={() => setActivateTarget(user)}
+                            >
+                              Activar
+                            </Button>
+                          )
                         )}
                       </div>
                     </td>
@@ -832,7 +858,7 @@ export function UsuariosPage() {
         </section>
       )}
 
-      {/* Create/Edit Modal (Req 21.9) */}
+      {/* Modal de creación/edición (Req 21.9) */}
       <Modal
         open={showModal}
         onClose={() => setShowModal(false)}
@@ -886,7 +912,7 @@ export function UsuariosPage() {
             )}
           </div>
 
-          {/* Password (only on create) */}
+          {/* Contraseña (solo al crear) */}
           {!editingUser && (
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -917,6 +943,7 @@ export function UsuariosPage() {
               <RolSelect
                 value={rol}
                 onChange={setRol}
+                disabled={!permitido('CambiarRol', editingUser)}
                 currentRolNoDisponible={editingUser.rol}
                 onLoadStateChange={setRolesLoaded}
               />
@@ -948,7 +975,7 @@ export function UsuariosPage() {
             </select>
           </div>
 
-          {/* Actions */}
+          {/* Acciones */}
           <div className="flex justify-end gap-3 pt-2">
             <Button variant="neutral" type="button" onClick={() => setShowModal(false)}>
               Cancelar
@@ -960,7 +987,7 @@ export function UsuariosPage() {
         </form>
       </Modal>
 
-      {/* Deactivation Confirm Dialog (Req 21.15, 4.6) */}
+      {/* Diálogo de confirmación de desactivación (Req 21.15, 4.6) */}
       <ConfirmDialog
         open={!!deactivateTarget}
         onClose={() => setDeactivateTarget(null)}
@@ -978,7 +1005,7 @@ export function UsuariosPage() {
         </p>
       </ConfirmDialog>
 
-      {/* Activation Confirm Dialog */}
+      {/* Diálogo de confirmación de activación */}
       <ConfirmDialog
         open={!!activateTarget}
         onClose={() => setActivateTarget(null)}

@@ -1,4 +1,5 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
+using SaasPOS.Application.Helpers;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
@@ -36,7 +37,7 @@ public class NotificationService : INotificationService
             Titulo = "Stock bajo",
             Mensaje = $"El producto '{nombreProducto}' tiene stock bajo: {cantidadActual} unidades.",
             Leida = false,
-            TipoNotificacion = "StockBajo",
+            TipoNotificacion = TiposNotificacion.StockBajo,
             FechaEmision = DateTime.UtcNow
         };
 
@@ -76,7 +77,7 @@ public class NotificationService : INotificationService
             Titulo = "Pago próximo a vencer",
             Mensaje = $"Su cuota de ${montoCuota:F2} vence el {fechaCorte:dd/MM/yyyy}. Realice el pago para evitar la suspensión del servicio.",
             Leida = false,
-            TipoNotificacion = "PagoProximo",
+            TipoNotificacion = TiposNotificacion.PagoProximo,
             FechaEmision = DateTime.UtcNow
         };
 
@@ -97,7 +98,7 @@ public class NotificationService : INotificationService
             Titulo = "Pago en mora",
             Mensaje = "Su cuenta se encuentra en mora. Realice el pago a la brevedad para evitar la suspensión del servicio.",
             Leida = false,
-            TipoNotificacion = "Mora",
+            TipoNotificacion = TiposNotificacion.Mora,
             FechaEmision = DateTime.UtcNow
         };
 
@@ -107,13 +108,14 @@ public class NotificationService : INotificationService
 
     /// <summary>
     /// Req 14.2: Devuelve todas las notificaciones no leídas de un comercio.
+    /// Solo devuelve los tipos visibles para el rol del usuario (<paramref name="tiposVisibles"/>).
     /// El filtro global de consulta de EF Core sobre ComercioId aporta el aislamiento base entre tenants.
     /// </summary>
-    public async Task<List<Notificacion>> GetNotificacionesPendientesAsync(int comercioId)
+    public async Task<List<Notificacion>> GetNotificacionesPendientesAsync(int comercioId, IReadOnlySet<string> tiposVisibles)
     {
         return await _dbContext.Notificaciones
             .IgnoreQueryFilters()
-            .Where(n => n.ComercioId == comercioId && !n.Leida)
+            .Where(n => n.ComercioId == comercioId && !n.Leida && tiposVisibles.Contains(n.TipoNotificacion))
             .OrderByDescending(n => n.FechaEmision)
             .ToListAsync();
     }
@@ -121,14 +123,15 @@ public class NotificationService : INotificationService
     /// <summary>
     /// Req 14.3, 14.4: Marca una notificación como leída, verificando ComercioId para el aislamiento entre tenants.
     /// </summary>
-    public async Task MarcarLeidaAsync(int notificacionId, int comercioId)
+    public async Task MarcarLeidaAsync(int notificacionId, int comercioId, IReadOnlySet<string> tiposVisibles)
     {
         var notificacion = await _dbContext.Notificaciones
             .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(n => n.Id == notificacionId && n.ComercioId == comercioId);
+            .FirstOrDefaultAsync(n => n.Id == notificacionId && n.ComercioId == comercioId
+                && tiposVisibles.Contains(n.TipoNotificacion));
 
         if (notificacion is null)
-            throw new InvalidOperationException("Notificación no encontrada o no pertenece al comercio.");
+            throw new InvalidOperationException("Notificación no encontrada o no pertenece al comercio o su tipo no es visible para el rol.");
 
         notificacion.Leida = true;
         await _dbContext.SaveChangesAsync();

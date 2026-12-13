@@ -26,6 +26,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Casos compartidos con el frontend (prueba de paridad de UsuarioPermisosPolicy) -->
+    <None Include="Fixtures\usuario-permisos-casos.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\SaasPOS.Api\SaasPOS.Api.csproj" />
     <ProjectReference Include="..\SaasPOS.Application\SaasPOS.Application.csproj" />
     <ProjectReference Include="..\SaasPOS.Infrastructure\SaasPOS.Infrastructure.csproj" />

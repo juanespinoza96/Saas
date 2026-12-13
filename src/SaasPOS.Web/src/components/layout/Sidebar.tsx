@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { useTheme } from '../../contexts/ThemeContext'
-import { navItems } from '../../config/navigation'
+import { getMenuItemsFor } from '../../config/navigation'
 import { SidebarIcon } from './SidebarIcon'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 
@@ -11,18 +11,13 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
  * Only shows sections the current user's role is allowed to access.
  */
 export function Sidebar() {
-  const { claims, logout } = useAuth()
+  const { claims, isAuthenticated, plan, logout } = useAuth()
   const { theme, toggleTheme } = useTheme()
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
 
-  const userRole = claims?.role
-
-  // Filter nav items based on user role (Req 21.8)
-  const visibleItems = navItems.filter(item => {
-    if (item.allowedRoles.length === 0) return true
-    if (!userRole) return false
-    return item.allowedRoles.includes(userRole)
-  })
+  // El menú se deriva del registro de rutas con la misma decisión que el guard
+  const session = isAuthenticated && claims ? { role: claims.role, plan } : null
+  const visibleItems = getMenuItemsFor(session)
 
   return (
     <aside

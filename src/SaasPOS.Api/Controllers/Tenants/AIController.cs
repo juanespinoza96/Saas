@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Infrastructure.Configuration;
@@ -19,7 +20,7 @@ namespace SaasPOS.Api.Controllers.Tenants;
 /// </summary>
 [ApiController]
 [Route("api/tenants/ai")]
-[Authorize(Roles = "Dueño,Gerente")]
+[Authorize(Policy = Policies.CanUseAI)]
 [EnableRateLimiting("AIRateLimit")]
 public class AIController : ControllerBase
 {
@@ -177,7 +178,7 @@ public class AIController : ControllerBase
     /// Requiere rol Dueño exclusivamente.
     /// </summary>
     [HttpGet("health")]
-    [Authorize(Roles = "Dueño")]
+    [Authorize(Policy = Policies.CanViewAIHealth)]
     public async Task<IActionResult> Health()
     {
         // Req 3.8: En producción, deshabilitar endpoints de diagnóstico detallado.

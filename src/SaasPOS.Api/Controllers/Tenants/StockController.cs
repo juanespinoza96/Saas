@@ -35,6 +35,7 @@ public class StockController : ControllerBase
     /// GET /api/tenants/stock/sucursal/{sucursalId} — Retorna el stock de todos los productos para una sucursal.
     /// </summary>
     [HttpGet("sucursal/{sucursalId:int}")]
+    // Justificación: el stock por sucursal lo consultan Cajero (disponibilidad), Bodeguero, Supervisor, Gerente y Dueño; la política de clase TenantAccess es intencional.
     public async Task<IActionResult> GetBySucursal(int sucursalId)
     {
         var comercioId = _tenantContext.ComercioId;

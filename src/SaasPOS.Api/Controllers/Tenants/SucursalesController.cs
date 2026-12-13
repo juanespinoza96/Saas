@@ -38,6 +38,7 @@ public class SucursalesController : ControllerBase
     /// The query filter on Sucursales ensures multi-tenant isolation automatically.
     /// </summary>
     [HttpGet]
+    // Justificación: lista de sucursales del comercio, dato de configuración no sensible que todos los roles necesitan (selector de sucursal).
     [Authorize(Policy = "TenantAccess")]
     public async Task<IActionResult> GetAll()
     {

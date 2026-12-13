@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
 using SaasPOS.Domain.Entities;
@@ -29,7 +30,7 @@ public class ClientesController : ControllerBase
     /// Req 12.1: Client management CRUD.
     /// </summary>
     [HttpGet]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewClientes)]
     public async Task<IActionResult> GetAll(
         [FromQuery] string? busqueda,
         [FromQuery] int page = 1,
@@ -73,7 +74,7 @@ public class ClientesController : ControllerBase
     /// Req 12.4: When not found, return empty result (frontend shows create form).
     /// </summary>
     [HttpGet("{identificacion}")]
-    [Authorize(Policy = "TenantAccess")]
+    [Authorize(Policy = Policies.CanViewClientes)]
     public async Task<IActionResult> GetByIdentificacion(string identificacion)
     {
         var comercioId = GetComercioId();

@@ -2,6 +2,7 @@ using System.Security.Claims;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SaasPOS.Api.Security;
 using SaasPOS.Application.DTOs;
 using SaasPOS.Application.Interfaces;
 
@@ -32,6 +33,8 @@ public class ComprobantesController : ControllerBase
     /// Solo accesible para Dueño y Gerente.
     /// </summary>
     [HttpGet("configuracion")]
+    // Mismos roles que el chequeo interno: Dueño y Gerente.
+    [Authorize(Policy = Policies.CanManageConfig)]
     public async Task<IActionResult> GetConfiguracion()
     {
         var comercioId = _tenantContext.ComercioId;
@@ -54,6 +57,8 @@ public class ComprobantesController : ControllerBase
     /// Solo accesible para Dueño y Gerente.
     /// </summary>
     [HttpPut("configuracion")]
+    // Mismos roles que el chequeo interno: Dueño y Gerente.
+    [Authorize(Policy = Policies.CanManageConfig)]
     public async Task<IActionResult> UpdateConfiguracion([FromBody] UpdateComprobantesRequest request)
     {
         var comercioId = _tenantContext.ComercioId;
