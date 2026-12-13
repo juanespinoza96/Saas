@@ -16,6 +16,8 @@ import { render, screen, act, fireEvent } from '@testing-library/react'
 vi.mock('../../lib/api', () => ({
   api: {
     refresh: vi.fn(),
+    // AuthProvider consulta el plan del comercio al autenticarse (GET /api/tenants/configuracion).
+    get: vi.fn(() => Promise.resolve({ planNivel: 'Básico' })),
     setOnUnauthorized: vi.fn(),
     clearCache: vi.fn(),
   },

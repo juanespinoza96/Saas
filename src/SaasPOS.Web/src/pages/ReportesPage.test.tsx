@@ -49,3 +49,40 @@ describe('ReportesPage - plan Básico', () => {
     })
   })
 })
+
+/**
+ * Req 7.4 / 3.1: el Supervisor recibe 403 FORBIDDEN en GET productos. Ese fallo no
+ * debe descartar los filtros de sucursales y categorías del reporte personalizado.
+ */
+describe('ReportesPage - Supervisor con 403 en productos', () => {
+  beforeEach(() => {
+    mockApiGet.mockReset()
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('carga los filtros de sucursales y categorías aunque productos devuelva 403', async () => {
+    mockApiGet.mockImplementation((endpoint: string) => {
+      switch (endpoint) {
+        case '/api/tenants/configuracion':
+          return Promise.resolve({ planNivel: 'Empresarial' })
+        case '/api/tenants/sucursales':
+          return Promise.resolve([{ id: 's1', nombre: 'Sucursal Norte' }])
+        case '/api/tenants/categorias':
+          return Promise.resolve([{ id: 'c1', nombre: 'Bebidas' }])
+        case '/api/tenants/productos':
+          return Promise.reject(new Error('403 FORBIDDEN'))
+        default:
+          // Reportes predefinidos: respuesta vacía válida.
+          return Promise.resolve({ tipoReporte: '', titulo: '', datos: [], generadoEn: '' })
+      }
+    })
+
+    render(<ReportesPage />)
+
+    expect(await screen.findByRole('option', { name: 'Sucursal Norte' })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'Bebidas' })).toBeInTheDocument()
+  })
+})
