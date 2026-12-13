@@ -1,35 +1,20 @@
-import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
-import { api } from '../../lib/api'
-
-type PlanNivel = 'Básico' | 'Intermedio' | 'Empresarial'
-
-interface ConfiguracionPlan {
-  planNivel: PlanNivel
-}
+import { decideAccess } from '../../config/routeAccess'
 
 /**
  * Contenido del header: nombre del comercio y botón de Chat IA.
- * El botón de Chat IA solo se muestra para Plan Empresarial (Req 7.1).
+ * El botón de Chat IA se muestra según `decideAccess('/chat-ia', session)`:
+ * rol Dueño/Gerente y plan Empresarial (Req 1.2, 4.3, 7.1).
  * Se renderiza dentro del <header> del AppLayout.
  */
 export function Header() {
-  const { comercioNombre, claims } = useAuth()
-  const [planNivel, setPlanNivel] = useState<PlanNivel | null>(null)
+  const { comercioNombre, claims, isAuthenticated, plan } = useAuth()
 
-  // Cargar plan del comercio para decidir si mostrar botón de Chat IA
-  useEffect(() => {
-    async function fetchPlan() {
-      try {
-        const config = await api.get<ConfiguracionPlan>('/api/tenants/configuracion')
-        setPlanNivel(config.planNivel)
-      } catch {
-        setPlanNivel(null)
-      }
-    }
-    fetchPlan()
-  }, [])
+  // Misma decisión que el guard: rol y plan de la sesión (el plan viene de
+  // GET /api/tenants/configuracion, cargado en el AuthContext; null mientras carga).
+  const session = isAuthenticated && claims ? { role: claims.role, plan } : null
+  const mostrarChatIA = decideAccess('/chat-ia', session) === 'allow'
 
   return (
     <div className="flex items-center justify-between w-full h-full">
@@ -39,8 +24,8 @@ export function Header() {
         </h2>
       </div>
       <div className="flex items-center gap-2 md:gap-4">
-        {/* Botón de Chat IA solo para Plan Empresarial (Req 7.1) */}
-        {planNivel === 'Empresarial' && (
+        {/* Botón de Chat IA según la decisión de acceso del registro (Req 4.3) */}
+        {mostrarChatIA && (
           <Link
             to="/chat-ia"
             className="flex items-center gap-2 px-2 md:px-3 py-2 text-sm font-medium text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/40 rounded-lg transition-colors"

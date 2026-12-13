@@ -22,7 +22,7 @@ interface TopSucursal {
   montoTotal: number
 }
 
-/** Shape returned by the /api/tenants/reportes/* endpoints */
+/** Forma devuelta por los endpoints /api/tenants/reportes/* */
 interface ReporteResponse {
   tipoReporte: string
   titulo: string
@@ -50,22 +50,22 @@ interface ProductoOption {
 }
 
 /**
- * Reportes page.
- * - Plan Básico: blocked, shows upgrade message (Req 13.1)
- * - Plan Intermedio: 3 predefined reports for current month, no filters (Req 13.2)
- * - Plan Empresarial: predefined + custom reports with filters (Req 13.3)
+ * Página de reportes.
+ * - Plan Básico: bloqueado, muestra mensaje para mejorar el plan (Req 13.1)
+ * - Plan Intermedio: 3 reportes predefinidos del mes actual, sin filtros (Req 13.2)
+ * - Plan Empresarial: reportes predefinidos y personalizados con filtros (Req 13.3)
  */
 export function ReportesPage() {
   const [planNivel, setPlanNivel] = useState<PlanNivel | null>(null)
   const [loadingPlan, setLoadingPlan] = useState(true)
 
-  // Report data
+  // Datos del reporte
   const [topProductos, setTopProductos] = useState<TopProducto[]>([])
   const [topCategorias, setTopCategorias] = useState<TopCategoria[]>([])
   const [topSucursales, setTopSucursales] = useState<TopSucursal[]>([])
   const [loadingReports, setLoadingReports] = useState(false)
 
-  // Custom report filters (Empresarial only)
+  // Filtros de reportes personalizados (solo Empresarial)
   const [fechaDesde, setFechaDesde] = useState('')
   const [fechaHasta, setFechaHasta] = useState('')
   const [sucursalId, setSucursalId] = useState('')
@@ -74,12 +74,12 @@ export function ReportesPage() {
   const [customReportData, setCustomReportData] = useState<unknown[] | null>(null)
   const [loadingCustom, setLoadingCustom] = useState(false)
 
-  // Filter options
+  // Opciones de filtros
   const [sucursales, setSucursales] = useState<SucursalOption[]>([])
   const [categorias, setCategorias] = useState<CategoriaOption[]>([])
   const [productos, setProductos] = useState<ProductoOption[]>([])
 
-  // Export loading
+  // Estado de carga de la exportación
   const [exportingId, setExportingId] = useState<string | null>(null)
 
   // Diálogo de personalización PDF (Plan Empresarial)
@@ -128,7 +128,7 @@ export function ReportesPage() {
         }))
       )
     } catch {
-      // Silently handle - empty state shown
+      // Se maneja en silencio: se muestra el estado vacío
     } finally {
       setLoadingReports(false)
     }
@@ -143,18 +143,16 @@ export function ReportesPage() {
   useEffect(() => {
     if (planNivel === 'Empresarial') {
       async function fetchFilterOptions() {
-        try {
-          const [suc, cat, prod] = await Promise.all([
-            api.get<SucursalOption[]>('/api/tenants/sucursales'),
-            api.get<CategoriaOption[]>('/api/tenants/categorias'),
-            api.get<ProductoOption[]>('/api/tenants/productos'),
-          ])
-          setSucursales(suc)
-          setCategorias(cat)
-          setProductos(prod)
-        } catch {
-          // Filter options unavailable
-        }
+        // Cada carga es independiente: un 403 en productos (p. ej. Supervisor,
+        // Req 7.4) no debe descartar los filtros de sucursales y categorías.
+        const [suc, cat, prod] = await Promise.allSettled([
+          api.get<SucursalOption[]>('/api/tenants/sucursales'),
+          api.get<CategoriaOption[]>('/api/tenants/categorias'),
+          api.get<ProductoOption[]>('/api/tenants/productos'),
+        ])
+        if (suc.status === 'fulfilled') setSucursales(suc.value)
+        if (cat.status === 'fulfilled') setCategorias(cat.value)
+        if (prod.status === 'fulfilled') setProductos(prod.value)
       }
       fetchFilterOptions()
     }
@@ -232,7 +230,7 @@ export function ReportesPage() {
         URL.revokeObjectURL(blobUrl)
       }
     } catch {
-      // Export failed silently
+      // La exportación falló en silencio
     } finally {
       setExportingId(null)
     }
@@ -255,7 +253,7 @@ export function ReportesPage() {
     )
   }
 
-  // Plan Básico: block all reports (Req 13.1)
+  // Plan Básico: bloquear todos los reportes (Req 13.1)
   if (planNivel === 'Básico') {
     return (
       <div>
@@ -297,9 +295,9 @@ export function ReportesPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Predefined Reports */}
+          {/* Reportes predefinidos */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Top Producto */}
+            {/* Producto más vendido */}
             <div className="bg-white dark:bg-dark-surface rounded-lg shadow p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-dark-text mb-4">
                 Top Productos
@@ -341,7 +339,7 @@ export function ReportesPage() {
               </div>
             </div>
 
-            {/* Top Categoría */}
+            {/* Categoría más vendida */}
             <div className="bg-white dark:bg-dark-surface rounded-lg shadow p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-dark-text mb-4">
                 Top Categorías
@@ -383,7 +381,7 @@ export function ReportesPage() {
               </div>
             </div>
 
-            {/* Top Sucursal */}
+            {/* Sucursal con más ventas */}
             <div className="bg-white dark:bg-dark-surface rounded-lg shadow p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-dark-text mb-4">
                 Top Sucursales
@@ -426,7 +424,7 @@ export function ReportesPage() {
             </div>
           </div>
 
-          {/* Custom Reports - Empresarial only (Req 13.3) */}
+          {/* Reportes personalizados - solo Empresarial (Req 13.3) */}
           {planNivel === 'Empresarial' && (
             <div className="bg-white dark:bg-dark-surface rounded-lg shadow p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-dark-text mb-4">
