@@ -1,4 +1,4 @@
-﻿using System.IdentityModel.Tokens.Jwt;
+using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
@@ -17,14 +17,17 @@ using SaasPOS.Infrastructure.Data;
 namespace SaasPOS.Tests.Integration;
 
 /// <summary>
-/// Base class for integration tests using WebApplicationFactory with Testcontainers PostgreSQL.
-/// Provides authenticated HTTP client helpers and database seeding utilities.
+/// Clase base para pruebas de integración con WebApplicationFactory y Testcontainers PostgreSQL.
+/// Ofrece utilidades de cliente HTTP autenticado y de carga de datos en la base.
 /// </summary>
 public abstract class IntegrationTestBase : IAsyncLifetime
 {
     protected readonly PostgresFixture Fixture;
     private WebApplicationFactory<Program> _factory = null!;
     protected HttpClient Client = null!;
+
+    /// <summary>Fábrica de la aplicación, para derivar clientes con servicios sustituidos.</summary>
+    protected WebApplicationFactory<Program> Factory => _factory;
 
     private const string JwtSecretKey = "IntegrationTestSecretKeyThatIsAtLeast32Characters!";
     private const string JwtIssuer = "saas-pos-api";
@@ -62,13 +65,13 @@ public abstract class IntegrationTestBase : IAsyncLifetime
 
                 builder.ConfigureServices(services =>
                 {
-                    // Remove existing DbContext registration
+                    // Quitar el registro existente del DbContext
                     var dbDescriptor = services.SingleOrDefault(
                         d => d.ServiceType == typeof(DbContextOptions<AppDbContext>));
                     if (dbDescriptor != null)
                         services.Remove(dbDescriptor);
 
-                    // Register DbContext pointing to Testcontainer PostgreSQL
+                    // Registrar el DbContext apuntando al PostgreSQL de Testcontainers
                     services.AddDbContext<AppDbContext>((sp, options) =>
                     {
                         var tenantContext = sp.GetRequiredService<ITenantContext>();
@@ -80,16 +83,16 @@ public abstract class IntegrationTestBase : IAsyncLifetime
                     // periÃ³dicas que compiten por locks con CleanDatabaseAsync(), causando 40P01.
                     services.RemoveAll(typeof(IHostedService));
 
-                    // Override JWT settings for testing
+                    // Sobrescribir la configuración de JWT para las pruebas
                     services.PostConfigure<Microsoft.Extensions.Options.IOptions<object>>(options => { });
 
-                    // Configure JWT authentication to use test key
+                    // Configurar la autenticación JWT para usar la clave de pruebas
                     services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(
                         Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerDefaults.AuthenticationScheme,
                         options =>
                         {
-                            // Disable inbound claim mapping so "role" stays as "role"
-                            // instead of being remapped to the long ClaimTypes.Role URI.
+                            // Deshabilitar el mapeo de claims entrantes para que "role" siga siendo "role"
+                            // en lugar de remapearse a la URI larga de ClaimTypes.Role.
                             options.MapInboundClaims = false;
 
                             options.TokenValidationParameters = new TokenValidationParameters
@@ -122,7 +125,7 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     }
 
     /// <summary>
-    /// Generates a valid JWT token for a specific user with the given role and comercio.
+    /// Genera un token JWT válido para un usuario con el rol y el comercio indicados.
     /// Incluye claim 'iat' para que JtiValidationMiddleware pueda verificar bloqueos a nivel de usuario.
     /// </summary>
     protected string GenerateTestToken(int usuarioId, int comercioId, string role, int? sucursalId = null)
@@ -155,7 +158,7 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     }
 
     /// <summary>
-    /// Sets the authorization header with a valid JWT for the given user context.
+    /// Establece el encabezado de autorización con un JWT válido para el contexto de usuario dado.
     /// </summary>
     protected void AuthenticateAs(int usuarioId, int comercioId, string role, int? sucursalId = null)
     {
@@ -164,7 +167,7 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     }
 
     /// <summary>
-    /// Creates a fresh DbContext scoped to SuperAdmin for seeding/verification.
+    /// Crea un DbContext nuevo con alcance de SuperAdmin para cargar datos o verificar.
     /// </summary>
     protected AppDbContext CreateDbContext()
     {
@@ -172,8 +175,8 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     }
 
     /// <summary>
-    /// Cleans up test data from the database between tests.
-    /// Uses TRUNCATE CASCADE to reset all tables efficiently.
+    /// Limpia los datos de prueba de la base entre pruebas.
+    /// Usa TRUNCATE CASCADE para reiniciar todas las tablas de forma eficiente.
     /// Usa conexión directa (sin pool de EF Core) para evitar conexiones corruptas.
     /// </summary>
     protected async Task CleanDatabaseAsync()
