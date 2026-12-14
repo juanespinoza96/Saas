@@ -156,21 +156,21 @@ public class AuthService : IAuthService
 
     /// <summary>
     /// Determina, mediante validación perezosa, si el usuario tiene una contraseña temporal de
-    /// recuperación ya expirada (Req 6.4, 7.3, 7.4). Se considera expirada cuando existe una solicitud
-    /// Aprobada cuya FechaExpiracion es anterior o igual al instante actual. En ese caso el login con la
-    /// temporal no debe conceder acceso, aunque su PasswordHash aún coincida (el hash no se rota al expirar).
+    /// recuperación ya expirada (Req 6.4, 7.3, 7.4). Solo se evalúa la solicitud Aprobada más reciente
+    /// (<see cref="TemporalRecuperacion.EstaExpirada"/>): una temporal antigua vencida no bloquea una nueva.
+    /// En ese caso el login con la temporal no debe conceder acceso, aunque su PasswordHash aún coincida
+    /// (el hash no se rota al expirar).
     /// Se ignora el filtro de tenant porque el usuario puede pertenecer a cualquier comercio (igual que el login).
     /// </summary>
-    private Task<bool> TieneTemporalExpiradaAsync(int usuarioId)
+    private async Task<bool> TieneTemporalExpiradaAsync(int usuarioId)
     {
-        var ahora = DateTime.UtcNow;
-
-        return _dbContext.SolicitudesRecuperacion
+        var aprobadas = await _dbContext.SolicitudesRecuperacion
             .IgnoreQueryFilters()
-            .AnyAsync(s => s.UsuarioId == usuarioId
-                && s.Estado == "Aprobada"
-                && s.FechaExpiracion != null
-                && s.FechaExpiracion <= ahora);
+            .Where(s => s.UsuarioId == usuarioId && s.Estado == "Aprobada")
+            .Select(s => new SolicitudAprobadaInfo(s.Id, s.FechaResolucion, s.FechaExpiracion))
+            .ToListAsync();
+
+        return TemporalRecuperacion.EstaExpirada(aprobadas, DateTime.UtcNow);
     }
 
     /// <summary>
