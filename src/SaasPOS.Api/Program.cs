@@ -44,6 +44,9 @@ builder.Services.AddScoped<IRoleValidator, RoleValidator>();
 // ── Audit Service (Req 6.7: bitácora de auditoría de cambios de producto) ────────────────────
 builder.Services.AddScoped<IAuditService, AuditService>();
 
+// ── Alta del Dueño desde el SuperAdmin (sin SubscriptionGuard ni límites del plan) ─────────
+builder.Services.AddScoped<IAltaDuenoService, AltaDuenoService>();
+
 // ── Security Audit Service (Req 3.4, 3.7: registro de eventos de seguridad) ─────────────
 builder.Services.AddScoped<ISecurityAuditService, SecurityAuditService>();
 
