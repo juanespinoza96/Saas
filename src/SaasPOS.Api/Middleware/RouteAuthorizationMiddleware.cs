@@ -136,43 +136,49 @@ public class RouteAuthorizationMiddleware
     }
 
     /// <summary>
-    /// Logs an unauthorized access attempt to the security audit trail (Req 3.4, 3.7).
-    /// Fire-and-forget to avoid impacting response latency.
+    /// Registra un intento de acceso no autorizado por rol en la auditoría de seguridad (Req 3.4, 3.7).
+    /// IP, ruta y claims se extraen de forma síncrona, antes de lanzar la tarea, porque el HttpContext
+    /// se libera al terminar la petición y leerlo después lanza ObjectDisposedException.
+    /// La tarea en segundo plano solo usa valores locales (no captura el contexto), de modo que la
+    /// respuesta HTTP no espera la auditoría. ComercioId es null si el claim falta, no es numérico o es menor o igual a 0.
     /// Utiliza ISecurityAuditService para auditoría de eventos de seguridad.
     /// </summary>
     private void LogCrossTenantAccess(HttpContext context, string? role, PathString attemptedRoute)
     {
+        // Extracción síncrona: el contexto aún está vivo en este punto
+        var ipAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var path = attemptedRoute.ToString();
+        var comercioIdClaim = context.User?.FindFirstValue("comercio_id");
+        var userIdClaim = context.User?.FindFirstValue("sub")
+            ?? context.User?.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        // Sin comercio válido se usa null (evita violar la FK con 0)
+        int? comercioId = int.TryParse(comercioIdClaim, out var parsedComercioId) && parsedComercioId > 0
+            ? parsedComercioId
+            : null;
+        int? usuarioId = int.TryParse(userIdClaim, out var parsedUserId)
+            ? parsedUserId
+            : null;
+        var reason = $"Rol no autorizado: {role ?? "none"}";
+
+        // La tarea usa únicamente valores locales; no captura HttpContext
         _ = Task.Run(async () =>
         {
             try
             {
                 using var scope = _scopeFactory.CreateScope();
                 var securityAuditService = scope.ServiceProvider.GetRequiredService<ISecurityAuditService>();
-                var ipAddress = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-
-                // Extraer ComercioId y UsuarioId del atacante si están disponibles
-                var comercioIdClaim = context.User?.FindFirstValue("comercio_id");
-                var userIdClaim = context.User?.FindFirstValue("sub")
-                    ?? context.User?.FindFirstValue(System.Security.Claims.ClaimTypes.NameIdentifier);
-
-                int comercioId = 0;
-                int? usuarioId = null;
-
-                if (int.TryParse(comercioIdClaim, out var parsedComercioId))
-                    comercioId = parsedComercioId;
-                if (int.TryParse(userIdClaim, out var parsedUserId))
-                    usuarioId = parsedUserId;
 
                 await securityAuditService.LogAccessViolationAsync(
                     comercioId: comercioId,
                     usuarioId: usuarioId,
                     ipAddress: ipAddress,
-                    path: attemptedRoute.ToString(),
-                    reason: $"Rol no autorizado: {role ?? "none"}");
+                    path: path,
+                    reason: reason);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to log cross-tenant access audit for {Path}", attemptedRoute);
+                _logger.LogError(ex, "Failed to log cross-tenant access audit for {Path}", path);
             }
         });
     }
