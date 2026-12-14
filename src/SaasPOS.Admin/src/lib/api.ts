@@ -107,11 +107,31 @@ import type {
   ExtensionResultDto,
 } from '../types/trial'
 
+import type { CrearDuenoRequest, CrearDuenoResponse } from '../types/dueno'
+
 import type {
   PendingRecoveryAdmin,
   ApproveResponse,
   RejectRecoveryRequest,
 } from '../types/passwordRecovery'
+
+/**
+ * Error de la API con el estado HTTP y, si el cuerpo lo trae, el `code` de negocio.
+ * Conserva el mensaje `API Error: <status> <statusText>` (lo usa useSessionClock para detectar el 401).
+ */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code?: string
+
+  constructor(status: number, statusText: string, code?: string) {
+    super(`API Error: ${status} ${statusText}`)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    // Mantiene instanceof correcto si el destino de compilación es anterior a ES2015
+    Object.setPrototypeOf(this, ApiError.prototype)
+  }
+}
 
 export async function apiRequest<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, headers = {}, skipCache } = options
@@ -154,7 +174,10 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
       if (response.status === 401 && onUnauthorized) {
         onUnauthorized()
       }
-      throw new Error(`API Error: ${response.status} ${response.statusText}`)
+      // Se lee el cuerpo del error ({ error, code }); si está vacío o no es JSON, se ignora
+      const errorBody = await response.json().catch(() => null) as { code?: unknown } | null
+      const code = typeof errorBody?.code === 'string' ? errorBody.code : undefined
+      throw new ApiError(response.status, response.statusText, code)
     }
 
     const data = await response.json() as T
@@ -284,6 +307,24 @@ export function rechazarRecuperacionDueno(
  */
 export function obtenerTemporalRecuperacionDueno(requestId: number): Promise<ApproveResponse> {
   return apiRequest<ApproveResponse>(`/api/admin/password-recovery/${requestId}/temp-password`, {
+    skipCache: true,
+  })
+}
+
+
+// --- Funciones de API para el alta del Dueño ---
+
+/**
+ * Crea el Dueño de un comercio sin Dueño. La respuesta incluye la contraseña temporal
+ * en texto plano (solo en esta respuesta), por eso no se cachea.
+ */
+export function crearDuenoComercio(
+  comercioId: number,
+  request: CrearDuenoRequest,
+): Promise<CrearDuenoResponse> {
+  return apiRequest<CrearDuenoResponse>(`/api/admin/comercios/${comercioId}/dueno`, {
+    method: 'POST',
+    body: request,
     skipCache: true,
   })
 }
