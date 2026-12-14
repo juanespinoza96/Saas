@@ -48,7 +48,10 @@ public class PasswordRecoveryAdminController : ControllerBase
         // El servicio restringe al SuperAdmin a solicitudes de Dueños cross-tenant y enriquece el DTO.
         var pending = await _authService.GetPendingRecoveriesAsync(approverUserId);
 
-        return Ok(pending);
+        // System.Text.Json serializa con el tipo declarado (PendingRecoveryDto) y omitiría
+        // ComercioId/ComercioNombre de PendingRecoveryAdminDto. Se proyecta a object para que
+        // serialice el tipo real en tiempo de ejecución, sin perder elementos.
+        return Ok(pending.Cast<object>().ToList());
     }
 
     /// <summary>

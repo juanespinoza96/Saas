@@ -230,6 +230,23 @@ dotnet ef migrations script MigracionActual MigracionAnterior \
 | `20261014210435_AddJtiRevocados` | Crea la tabla `JtiRevocados` (revocación de JTI individual persistida), con índice único sobre `Jti` e índice sobre `Expiracion`. |
 | `20261016025512_LogAuditoriaComercioIdNullable` | Hace `LogsAuditoria.ComercioId` nullable y cambia la FK a `ON DELETE SET NULL`, para registrar eventos de seguridad a nivel de sistema sin violar la integridad referencial. |
 | `20261127155103_AddCobroLicenciaMensualidadYMotivoSuspension` | Separa licencia (pago único) y mensualidad: añade `Planes.CuotaMensual`, `Comercios.MotivoSuspension` (`Mora`, `Administrativa`, `TrialExpirado`), `PagosComercio.Tipo` (`Mensualidad`/`Licencia`) y `PagosComercio.PlanId` (FK `Restrict`), con índice único parcial `ux_pagoscomercio_licencia` (una licencia por comercio). Rellena `CuotaMensual` de los planes (50, 200, 420) y el motivo de los comercios ya suspendidos. |
+| `20261213222551_AddUsuariosDuenoActivoUnico` | Crea el índice único parcial `ux_usuarios_dueno_activo` sobre `Usuarios.ComercioId` con filtro `"Rol" = 'Dueño' AND "Activo"`: a lo sumo un Dueño activo por comercio. Convive con `idx_usuarios_comercio` (que se conserva). **Requiere verificación previa** (ver abajo). |
+
+**Total vigente: 5 migraciones**, en el orden de la tabla.
+
+### Verificación previa a `ux_usuarios_dueno_activo`
+
+El índice falla al crearse si algún comercio ya tiene más de un Dueño activo. Antes de aplicar la migración (o el script idempotente) en una base con datos, ejecutar:
+
+```sql
+SELECT "ComercioId", COUNT(*) AS duenos_activos
+FROM "Usuarios"
+WHERE "Rol" = 'Dueño' AND "Activo"
+GROUP BY "ComercioId"
+HAVING COUNT(*) > 1;
+```
+
+Si devuelve filas, desactivar (`Activo = false`) los Dueños sobrantes de cada comercio antes de continuar. Si no devuelve filas, la migración es segura.
 
 ---
 
@@ -304,6 +321,8 @@ src/SaasPOS.Infrastructure/
 │       ├── 20261016025512_LogAuditoriaComercioIdNullable.Designer.cs
 │       ├── 20261127155103_AddCobroLicenciaMensualidadYMotivoSuspension.cs  # Licencia, mensualidad y motivo de suspensión
 │       ├── 20261127155103_AddCobroLicenciaMensualidadYMotivoSuspension.Designer.cs
+│       ├── 20261213222551_AddUsuariosDuenoActivoUnico.cs    # Índice único parcial del Dueño activo
+│       ├── 20261213222551_AddUsuariosDuenoActivoUnico.Designer.cs
 │       └── AppDbContextModelSnapshot.cs                     # Estado actual del modelo
 ```
 

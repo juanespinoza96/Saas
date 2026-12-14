@@ -933,6 +933,11 @@ namespace SaasPOS.Infrastructure.Data.Migrations
 
                     b.HasIndex("SucursalId");
 
+                    b.HasIndex(new[] { "ComercioId" }, "ux_usuarios_dueno_activo")
+                        .IsUnique()
+                        .HasDatabaseName("ux_usuarios_dueno_activo")
+                        .HasFilter("\"Rol\" = 'Dueño' AND \"Activo\"");
+
                     b.ToTable("Usuarios");
                 });
 

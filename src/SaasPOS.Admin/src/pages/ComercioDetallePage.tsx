@@ -6,6 +6,7 @@ import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { RecuperacionDuenosModal } from '../components/RecuperacionDuenosModal'
+import { AsignarDuenoModal } from '../components/AsignarDuenoModal'
 import { LicenciaFields } from '../components/ui/LicenciaFields'
 import { buildLicencia } from '../lib/licencia'
 import { METODOS_PAGO, METODO_PAGO_POR_DEFECTO } from '../lib/metodosPago'
@@ -81,6 +82,7 @@ export function ComercioDetallePage() {
   const [showChangePlan, setShowChangePlan] = useState(false)
   const [showRegisterPayment, setShowRegisterPayment] = useState(false)
   const [showRecuperacion, setShowRecuperacion] = useState(false)
+  const [showAsignarDueno, setShowAsignarDueno] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
 
   // Formulario de cambio de plan
@@ -91,9 +93,10 @@ export function ComercioDetallePage() {
   const [paymentMetodo, setPaymentMetodo] = useState('')
   const [paymentReferencia, setPaymentReferencia] = useState('')
 
-  const fetchData = useCallback(async () => {
+  // Con `silencioso` no se muestra el esqueleto de carga, para no desmontar modales abiertos
+  const fetchData = useCallback(async (silencioso = false) => {
     if (!id) return
-    setLoading(true)
+    if (!silencioso) setLoading(true)
     try {
       // allSettled: el fallo de una llamada no impide cargar el resto de la pantalla
       const [comercioRes, usuariosRes, pagosRes, planesRes, cobroRes] = await Promise.allSettled([
@@ -153,6 +156,12 @@ export function ComercioDetallePage() {
   useEffect(() => {
     fetchData()
   }, [fetchData])
+
+  // Hay Dueño activo si algún usuario tiene rol Dueño y está activo
+  const tieneDueno = usuarios.some((u) => u.rol === 'Dueño' && u.activo)
+  // No se declara "Sin Dueño" si la lista de usuarios no cargó
+  const mostrarAsignarDueno =
+    !loading && !seccionesFallidas.includes('usuarios') && !tieneDueno
 
   const handleSuspend = async () => {
     setActionLoading(true)
@@ -342,7 +351,19 @@ export function ComercioDetallePage() {
         <Button variant="edit" onClick={() => setShowRecuperacion(true)}>
           Recuperación de contraseña (Dueños)
         </Button>
+        {/* Alta del Dueño: solo si el comercio no tiene Dueño activo y la lista de usuarios cargó */}
+        {mostrarAsignarDueno && (
+          <Button variant="confirm" onClick={() => setShowAsignarDueno(true)}>
+            Asignar Dueño
+          </Button>
+        )}
       </div>
+
+      {mostrarAsignarDueno && (
+        <p role="status" className="text-sm text-amber-600 dark:text-amber-400">
+          Sin Dueño asignado
+        </p>
+      )}
 
       {/* Panel Cobro: plan, licencia, suspensión, cuota y próximo corte */}
       {cobro && (
@@ -663,6 +684,17 @@ export function ComercioDetallePage() {
           </div>
         </form>
       </Modal>
+
+      {/* Modal de alta del Dueño; tras el éxito se recarga sin mostrar el esqueleto para conservar la temporal */}
+      <AsignarDuenoModal
+        isOpen={showAsignarDueno}
+        comercioId={comercio.id}
+        comercioNombre={comercio.razonSocial}
+        onClose={() => setShowAsignarDueno(false)}
+        onCreado={() => {
+          void fetchData(true)
+        }}
+      />
 
       {/* Modal de recuperación de contraseña de dueños (cross-tenant) */}
       <RecuperacionDuenosModal
