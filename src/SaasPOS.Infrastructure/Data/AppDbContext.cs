@@ -67,7 +67,7 @@ public class AppDbContext : DbContext
             // Motivo de suspensión (Mora | Administrativa | TrialExpirado); nulo si no está suspendido
             e.Property(c => c.MotivoSuspension).HasMaxLength(20);
             e.Property(c => c.ZonaHorariaDefecto).HasMaxLength(50);
-            e.Ignore(c => c.Activo); // Computed property, not a DB column
+            e.Ignore(c => c.Activo); // Propiedad calculada, no es una columna de la BD
             e.HasOne(c => c.Plan)
                 .WithMany(p => p.Comercios)
                 .HasForeignKey(c => c.PlanId)
@@ -224,6 +224,13 @@ public class AppDbContext : DbContext
                 .HasForeignKey(u => u.SucursalId)
                 .OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(u => u.ComercioId).HasDatabaseName("idx_usuarios_comercio");
+            // Índice único parcial: a lo sumo un Dueño activo por comercio.
+            // Se usa el índice con nombre para que EF no lo fusione con idx_usuarios_comercio
+            // (HasIndex sin nombre sobre las mismas propiedades reutilizaría el índice anterior).
+            e.HasIndex(new[] { nameof(Usuario.ComercioId) }, "ux_usuarios_dueno_activo")
+                .IsUnique()
+                .HasDatabaseName("ux_usuarios_dueno_activo")
+                .HasFilter("\"Rol\" = 'Dueño' AND \"Activo\"");
 
             // Multi-tenant query filter
             e.HasQueryFilter(u => _tenantContext.IsSuperAdmin || u.ComercioId == _tenantContext.ComercioId);
@@ -439,7 +446,7 @@ public class AppDbContext : DbContext
             e.Property(c => c.Destinatario).HasMaxLength(256).IsRequired();
             e.Property(c => c.Asunto).HasMaxLength(500).IsRequired();
             e.Property(c => c.Estado).HasMaxLength(50).IsRequired();
-            // Partial index: only pending emails
+            // Índice parcial: solo correos pendientes
             e.HasIndex(c => c.Estado)
                 .HasFilter("\"Estado\" = 'Pendiente'")
                 .HasDatabaseName("idx_cola_correos_estado");
@@ -467,13 +474,13 @@ public class AppDbContext : DbContext
                 .HasForeignKey(l => l.ComercioId)
                 .IsRequired(false)
                 .OnDelete(DeleteBehavior.SetNull);
-            // ON DELETE SET NULL for UsuarioId
+            // ON DELETE SET NULL para UsuarioId
             e.HasOne(l => l.Usuario)
                 .WithMany(u => u.LogsAuditoria)
                 .HasForeignKey(l => l.UsuarioId)
                 .OnDelete(DeleteBehavior.SetNull);
 
-            // SuperAdmin-only: no tenant query filter here (accessed cross-tenant)
+            // Solo SuperAdmin: sin query filter de tenant (se accede entre comercios)
         });
 
         // ── SolicitudesRecuperacion ───────────────────────────────────────────

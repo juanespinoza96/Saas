@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using SaasPOS.Application.Interfaces;
+using SaasPOS.Domain.Entities;
 using SaasPOS.Infrastructure.Data;
 using Testcontainers.PostgreSql;
 
@@ -12,8 +13,9 @@ namespace SaasPOS.Tests.Integration;
 /// EnsureCreated()), este test levanta una base PostgreSQL LIMPIA y aplica las
 /// MIGRACIONES reales (MigrateAsync()), que son la fuente de verdad del esquema.
 /// Luego verifica dos cosas:
-///   1. Que __EFMigrationsHistory contiene las 4 migraciones vigentes:
-///      InitialBaseline + AddJtiRevocados + LogAuditoriaComercioIdNullable +`r`n///      AddCobroLicenciaMensualidadYMotivoSuspension.
+///   1. Que __EFMigrationsHistory contiene las 5 migraciones vigentes:
+///      InitialBaseline + AddJtiRevocados + LogAuditoriaComercioIdNullable +
+///      AddCobroLicenciaMensualidadYMotivoSuspension + AddUsuariosDuenoActivoUnico.
 ///   2. Que, con esas migraciones aplicadas, el modelo de EF NO tiene cambios
 ///      pendientes (HasPendingModelChanges() == false), es decir, no hay deriva
 ///      entre lo que generan las migraciones y lo que describe el modelo actual.
@@ -88,13 +90,15 @@ public class SchemaDriftTests : IAsyncLifetime
         // Act: aplicar las migraciones reales (NO EnsureCreated).
         await context.Database.MigrateAsync();
 
-        // Assert 1: __EFMigrationsHistory contiene exactamente las 4 migraciones vigentes.
+        // Assert 1: __EFMigrationsHistory contiene exactamente las 5 migraciones vigentes.
         // Frente 1 (InitialBaseline) + Frente 2 (AddJtiRevocados) + el fix posterior
         // LogAuditoriaComercioIdNullable + AddCobroLicenciaMensualidadYMotivoSuspension
-        // (spec cobro-licencia-mensualidad-y-suspension, tarea 2).
+        // (spec cobro-licencia-mensualidad-y-suspension, tarea 2) +
+        // AddUsuariosDuenoActivoUnico (spec alta-dueno-desde-superadmin, tarea 3).
         var migracionesAplicadas = (await context.Database.GetAppliedMigrationsAsync()).ToList();
 
-        Assert.Equal(4, migracionesAplicadas.Count);
+        Assert.Equal(5, migracionesAplicadas.Count);
+        Assert.Contains(migracionesAplicadas, m => m.Contains("AddUsuariosDuenoActivoUnico"));
         Assert.Contains(migracionesAplicadas, m => m.Contains("InitialBaseline"));
         Assert.Contains(migracionesAplicadas, m => m.Contains("AddJtiRevocados"));
         Assert.Contains(migracionesAplicadas, m => m.Contains("LogAuditoriaComercioIdNullable"));
@@ -105,6 +109,80 @@ public class SchemaDriftTests : IAsyncLifetime
         // la clase para la justificación de usar HasPendingModelChanges() y no
         // information_schema.
         Assert.False(context.Database.HasPendingModelChanges());
+    }
+
+    /// <summary>
+    /// Siembra un plan y dos comercios sobre la base migrada, y devuelve sus identificadores.
+    /// </summary>
+    private static async Task<(int ComercioA, int ComercioB)> SembrarComerciosAsync(AppDbContext context)
+    {
+        context.Planes.Add(new Plan { Id = 901, Nombre = "Básico", Precio = 10m, LimiteUsuarios = 5, LimiteAtributos = 2 });
+        await context.SaveChangesAsync();
+
+        var a = new Comercio { Ruc = "0990000001001", RazonSocial = "Comercio A", PlanId = 901, Estado = "Activo", FechaRegistro = DateTime.UtcNow };
+        var b = new Comercio { Ruc = "0990000002001", RazonSocial = "Comercio B", PlanId = 901, Estado = "Activo", FechaRegistro = DateTime.UtcNow };
+        context.Comercios.AddRange(a, b);
+        await context.SaveChangesAsync();
+        return (a.Id, b.Id);
+    }
+
+    private static Usuario NuevoUsuario(int comercioId, string email, string rol, bool activo) => new()
+    {
+        ComercioId = comercioId,
+        Nombre = email,
+        Email = email,
+        PasswordHash = "hash_placeholder",
+        Rol = rol,
+        Activo = activo
+    };
+
+    [DockerAvailableFact]
+    public async Task IndiceDuenoActivo_SegundoDuenoActivoEnMismoComercio_ViolaIndiceUnico()
+    {
+        await using var context = CreateContext();
+        await context.Database.MigrateAsync();
+        var (comercioA, _) = await SembrarComerciosAsync(context);
+
+        context.Usuarios.Add(NuevoUsuario(comercioA, "dueno1@test.com", "Dueño", true));
+        await context.SaveChangesAsync();
+
+        context.Usuarios.Add(NuevoUsuario(comercioA, "dueno2@test.com", "Dueño", true));
+        var ex = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+
+        var pg = Assert.IsType<Npgsql.PostgresException>(ex.InnerException);
+        Assert.Equal("23505", pg.SqlState);
+        Assert.Equal("ux_usuarios_dueno_activo", pg.ConstraintName);
+    }
+
+    [DockerAvailableFact]
+    public async Task IndiceDuenoActivo_DuenoInactivoMasUnoActivo_EsValido()
+    {
+        await using var context = CreateContext();
+        await context.Database.MigrateAsync();
+        var (comercioA, _) = await SembrarComerciosAsync(context);
+
+        context.Usuarios.Add(NuevoUsuario(comercioA, "viejo@test.com", "Dueño", false));
+        context.Usuarios.Add(NuevoUsuario(comercioA, "nuevo@test.com", "Dueño", true));
+        await context.SaveChangesAsync();
+
+        Assert.Equal(2, await context.Usuarios.CountAsync(u => u.ComercioId == comercioA && u.Rol == "Dueño"));
+    }
+
+    [DockerAvailableFact]
+    public async Task IndiceDuenoActivo_UnDuenoActivoPorComercio_EsValido()
+    {
+        await using var context = CreateContext();
+        await context.Database.MigrateAsync();
+        var (comercioA, comercioB) = await SembrarComerciosAsync(context);
+
+        context.Usuarios.Add(NuevoUsuario(comercioA, "duenoa@test.com", "Dueño", true));
+        context.Usuarios.Add(NuevoUsuario(comercioB, "duenob@test.com", "Dueño", true));
+        // Un rol distinto de Dueño no queda afectado por el índice parcial.
+        context.Usuarios.Add(NuevoUsuario(comercioA, "cajero1@test.com", "Cajero", true));
+        context.Usuarios.Add(NuevoUsuario(comercioA, "cajero2@test.com", "Cajero", true));
+        await context.SaveChangesAsync();
+
+        Assert.Equal(4, await context.Usuarios.CountAsync());
     }
 }
 

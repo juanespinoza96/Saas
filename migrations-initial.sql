@@ -935,5 +935,20 @@ BEGIN
     VALUES ('20261127155103_AddCobroLicenciaMensualidadYMotivoSuspension', '9.0.0');
     END IF;
 END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213222551_AddUsuariosDuenoActivoUnico') THEN
+    CREATE UNIQUE INDEX ux_usuarios_dueno_activo ON "Usuarios" ("ComercioId") WHERE "Rol" = 'Dueño' AND "Activo";
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261213222551_AddUsuariosDuenoActivoUnico') THEN
+    INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+    VALUES ('20261213222551_AddUsuariosDuenoActivoUnico', '9.0.0');
+    END IF;
+END $EF$;
 COMMIT;
 
